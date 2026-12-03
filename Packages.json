@@ -1,0 +1,95 @@
+{
+	"idPrefix": "TylerWarner.Vault.Api",
+	"releases": {
+		"2020": "net47",
+		"2021": "net47",
+		"2022": "net47",
+		"2023": "net47",
+		"2024": "net47",
+		"2025": "net47",
+		"2026": "net8.0",
+		"2027": "net10.0"
+	},
+	"packages": [
+		{
+			"name": "Connectivity.Extensibility.Framework",
+			"assembly": "Autodesk.Connectivity.Extensibility.Framework",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [],
+			"description": "Autodesk Vault extensibility framework reference assembly."
+		},
+		{
+			"name": "Connectivity.WebServices",
+			"assembly": "Autodesk.Connectivity.WebServices",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.Extensibility.Framework" ],
+			"description": "Autodesk Vault web services reference assembly."
+		},
+		{
+			"name": "Connectivity.WebServices.WCF",
+			"assembly": "Autodesk.Connectivity.WebServices.WCF",
+			"folder": "Explorer",
+			"xml": false,
+			"dependencies": [ "Connectivity.WebServices" ],
+			"description": "Autodesk Vault web services WCF reference assembly."
+		},
+		{
+			"name": "DataManagement.Client.Framework",
+			"assembly": "Autodesk.DataManagement.Client.Framework",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [],
+			"description": "Autodesk Vault Development Framework (VDF) base reference assembly."
+		},
+		{
+			"name": "DataManagement.Client.Framework.Forms",
+			"assembly": "Autodesk.DataManagement.Client.Framework.Forms",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "DataManagement.Client.Framework" ],
+			"description": "Autodesk Vault Development Framework (VDF) forms reference assembly."
+		},
+		{
+			"name": "DataManagement.Client.Framework.Vault",
+			"assembly": "Autodesk.DataManagement.Client.Framework.Vault",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.Extensibility.Framework", "Connectivity.WebServices", "DataManagement.Client.Framework", "DataManagement.Client.Framework.Forms" ],
+			"description": "Autodesk Vault Development Framework (VDF) Vault reference assembly."
+		},
+		{
+			"name": "DataManagement.Client.Framework.Vault.Forms",
+			"assembly": "Autodesk.DataManagement.Client.Framework.Vault.Forms",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.Extensibility.Framework", "Connectivity.WebServices", "DataManagement.Client.Framework", "DataManagement.Client.Framework.Forms", "DataManagement.Client.Framework.Vault" ],
+			"description": "Autodesk Vault Development Framework (VDF) Vault forms reference assembly."
+		},
+		{
+			"name": "Connectivity.Explorer.Extensibility",
+			"assembly": "Autodesk.Connectivity.Explorer.Extensibility",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.Extensibility.Framework", "DataManagement.Client.Framework.Vault" ],
+			"description": "Autodesk Vault Explorer extensibility reference assembly."
+		},
+		{
+			"name": "Connectivity.Explorer.ExtensibilityTools",
+			"assembly": "Autodesk.Connectivity.Explorer.ExtensibilityTools",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.Explorer.Extensibility", "Connectivity.Extensibility.Framework", "Connectivity.WebServices", "DataManagement.Client.Framework.Vault" ],
+			"description": "Autodesk Vault Explorer extensibility tools reference assembly."
+		},
+		{
+			"name": "Connectivity.JobProcessor.Extensibility",
+			"assembly": "Autodesk.Connectivity.JobProcessor.Extensibility",
+			"folder": "Explorer",
+			"xml": true,
+			"dependencies": [ "Connectivity.WebServices", "DataManagement.Client.Framework.Vault" ],
+			"description": "Autodesk Vault Job Processor extensibility reference assembly."
+		}
+	]
+}
