@@ -34,8 +34,9 @@
 	Each .dll must have a valid Autodesk signature. The package version is <product year>.<update>.<patch>. It
 	comes from the file version of the package DLLs (ex. 31.2.115.0 is 2026.2.0).
 
-	Source/Content/ keeps one folder for each release: the newest update. The import removes an older folder of the
-	same release, and stops if a newer folder exists.
+	Source/Content/ keeps two folders for each release: the RTM (<year>.0.0) and the newest update. An update import
+	removes the older update folder, keeps the RTM folder, and stops if a newer update folder exists. An RTM import
+	keeps the update folder.
 
 	Needs Windows (Windows Installer and mspatcha.dll) and 7-Zip (7z.exe in PATH or in Program Files).
 
@@ -899,23 +900,39 @@ try {
 		}
 	}
 
-	# One folder for each release: the newest update.
-	$sameReleaseFolders = @(Get-ChildItem -LiteralPath $contentFolder -Directory -ErrorAction SilentlyContinue |
-			Where-Object Name -Match "^$releaseYear\.\d+\.\d+$")
-	$newerFolders = @($sameReleaseFolders | Where-Object { [version] $_.Name -gt [version] $packageVersion })
-	if ($newerFolders.Count -gt 0) {
-		throw "Source/Content/ holds $($newerFolders.Name -join ', '), which is newer than $packageVersion."
-	}
-
+	# Two folders for each release: the RTM (<year>.0.0) and the newest update. An RTM import keeps the update folder,
+	# and an update import keeps the RTM folder.
 	$targetFolder = Join-Path $contentFolder $packageVersion
 	if ((Test-Path -LiteralPath $targetFolder) -and -not $Force) {
 		throw "'$targetFolder' exists. Use -Force to replace it."
 	}
 
-	# The installers hold no XML documentation. Without -Documentation, keep the XML files of the folder that the
-	# import replaces, so an update does not remove them. The XML files of all frameworks of a release document the
-	# same API, so a new framework takes them from another framework folder.
-	$olderFolder = $sameReleaseFolders | Sort-Object { [version] $_.Name } -Descending | Select-Object -First 1
+	$isReleaseVersion = $packageVersion -eq "$releaseYear.0.0"
+	$sameReleaseFolders = @(Get-ChildItem -LiteralPath $contentFolder -Directory -ErrorAction SilentlyContinue |
+			Where-Object Name -Match "^$releaseYear\.\d+\.\d+$")
+	$updateFolders = @($sameReleaseFolders | Where-Object Name -NE "$releaseYear.0.0")
+	if (-not $isReleaseVersion) {
+		$newerFolders = @($updateFolders | Where-Object { [version] $_.Name -gt [version] $packageVersion })
+		if ($newerFolders.Count -gt 0) {
+			throw "Source/Content/ holds $($newerFolders.Name -join ', '), which is newer than $packageVersion."
+		}
+	}
+
+	$replacedFolders = @(
+		Get-Item -LiteralPath $targetFolder -ErrorAction SilentlyContinue
+		if (-not $isReleaseVersion) {
+			$updateFolders | Where-Object Name -NE $packageVersion
+		}
+	)
+
+	# The installers hold no XML documentation. Without -Documentation, keep the XML files of the folder of this
+	# version, or else of the newest other folder of the release, so an import does not remove them. The XML files of
+	# the Vault SDK get fewer updates than the DLLs, and the XML files of all frameworks of a release document the same
+	# API, so a new framework takes them from another framework folder.
+	$olderFolder = @(
+		Get-Item -LiteralPath $targetFolder -ErrorAction SilentlyContinue
+		$sameReleaseFolders | Where-Object Name -NE $packageVersion | Sort-Object { [version] $_.Name } -Descending
+	) | Select-Object -First 1
 	if (-not $Documentation -and $olderFolder) {
 		foreach ($framework in $frameworks) {
 			$olderFrameworkFolders = @(Join-Path $olderFolder.FullName $framework | Where-Object { Test-Path -LiteralPath $_ }) +
@@ -930,8 +947,8 @@ try {
 		}
 	}
 
-	foreach ($releaseFolder in $sameReleaseFolders) {
-		Remove-Item -LiteralPath $releaseFolder.FullName -Recurse -Force
+	foreach ($replacedFolder in $replacedFolders) {
+		Remove-Item -LiteralPath $replacedFolder.FullName -Recurse -Force
 	}
 
 	$null = New-Item -ItemType Directory -Path $targetFolder -Force
@@ -946,7 +963,7 @@ try {
 		Files         = @(Get-ChildItem -LiteralPath $targetFolder -File -Recurse).Count
 		Documentation = @(Get-ChildItem -LiteralPath $targetFolder -Filter '*.xml' -File -Recurse).Count
 		Patches       = $appliedPatches -join ', '
-		Removed       = @($sameReleaseFolders | Where-Object Name -ne $packageVersion | ForEach-Object Name) -join ', '
+		Removed       = @($replacedFolders | Where-Object Name -NE $packageVersion | ForEach-Object Name) -join ', '
 	}
 }
 finally {
