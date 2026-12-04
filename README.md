@@ -36,21 +36,25 @@ With central package management, a floating version also needs `CentralPackageFl
 
 The version is `<product year>.<update>.<patch>`. All packages of a release have the same version and depend on each other with that exact version.
 
-| Vault | Framework |
+| Vault | Frameworks |
 | --- | --- |
-| 2020 | `net47` |
-| 2021 | `net47` |
-| 2022 | `net47` |
-| 2023 | `net47` |
-| 2024 | `net47` |
-| 2025 | `net47` |
-| 2026 | `net8.0` |
+| 2020 to 2024 | `net47` |
+| 2025.0 to 2025.4 | `net47` and `net8.0` |
+| 2025.5 and later | `net47` and `net10.0` |
+| 2026.0 to 2026.3 | `net8.0` |
+| 2026.4 and later | `net10.0` |
 | 2027 | `net10.0` |
 
 Each supported release (the current release and the three before it) follows the newest Autodesk update.
 The 2020 to 2023 packages get no more updates.
 
-The framework is the one of the Vault Client assemblies. A prerelease (ex. `2027.2.0-beta.1`) is not selected by a floating version, so give its full version.
+The frameworks are the ones of the Autodesk assemblies:
+
+- **Vault 2025** has two sets. The Vault Client and its Explorer and Job Processor extensions use .NET Framework (`net47`). The Vault add-ins of Inventor, AutoCAD, and Revit 2025 use .NET 8 (from 2025.5, .NET 10). NuGet gives your project the set of its target framework.
+- **Vault 2026 and later** extensions and CAD add-ins use .NET only. Autodesk no longer supports .NET Framework for them.
+- **Vault 2025.5 and 2026.4** moved from .NET 8 to .NET 10. A floating version (ex. `2026.*`) selects the newest update, so a .NET 8 project must stay below that update (ex. `Version="[2026.0.0,2026.4.0)"`).
+
+A prerelease (ex. `2027.2.0-beta.1`) is not selected by a floating version, so give its full version.
 
 ## Contributing
 

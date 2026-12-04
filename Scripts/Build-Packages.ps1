@@ -6,8 +6,9 @@
 
 .DESCRIPTION
 	Packs the project in Source/ one time for each assembly of each Source/Content/<version>/ folder, as
-	Packages.json describes. Each package holds the files under ref/<framework>/, so a consumer compiles against
-	them and copies nothing. Dependencies between the packages use the exact version.
+	Packages.json describes. Each package holds the files of each framework of the version under ref/<framework>/,
+	so a consumer compiles against them and copies nothing. The files of a framework are in
+	Source/Content/<version>/<framework>/. Dependencies between the packages use the exact version.
 
 	A package can be packed only after the packages that it depends on, so the order in Packages.json matters.
 
@@ -76,12 +77,16 @@ $null = New-Item -ItemType Directory -Path $outputFolder -Force
 
 foreach ($folder in $available) {
 	$release = $folder.Name.Split('.')[0]
+	$frameworks = & (Join-Path $PSScriptRoot 'Get-PackageFramework.ps1') -Manifest $manifest -Version $folder.Name
 
-	if ($release -notin $manifest.releases.PSObject.Properties.Name) {
-		throw "Vault $release is not in the releases of Packages.json."
+	# A framework folder that is not in Packages.json would not get into the packages.
+	$frameworkFolders = @(Get-ChildItem -LiteralPath $folder.FullName -Directory | ForEach-Object Name)
+	$missingFolders = @($frameworks | Where-Object { $_ -notin $frameworkFolders })
+	$extraFolders = @($frameworkFolders | Where-Object { $_ -notin $frameworks })
+	if ($missingFolders.Count -gt 0 -or $extraFolders.Count -gt 0) {
+		throw "Source/Content/$($folder.Name)/ must hold one folder for each framework of Packages.json ($($frameworks -join ', ')). It holds: $($frameworkFolders -join ', ')."
 	}
 
-	$framework = $manifest.releases.$release
 	$packageVersion = $Suffix ? "$($folder.Name)-$Suffix" : $folder.Name
 
 	foreach ($package in $manifest.packages) {
@@ -90,7 +95,7 @@ foreach ($folder in $available) {
 		$properties = @(
 			"-p:Version=$packageVersion"
 			"-p:ContentVersion=$($folder.Name)"
-			"-p:VaultFramework=$framework"
+			"-p:VaultFrameworks=$($frameworks -join '+')"
 			"-p:LibraryName=$($package.assembly)"
 			"-p:PackageId=$packageId"
 			"-p:PackageIdPrefix=$($manifest.idPrefix)"
@@ -113,7 +118,7 @@ foreach ($folder in $available) {
 		[pscustomobject]@{
 			Id        = $packageId
 			Version   = $packageVersion
-			Framework = $framework
+			Framework = $frameworks -join ', '
 		}
 	}
 }

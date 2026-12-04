@@ -73,7 +73,7 @@ Autodesk released Vault $($Result.ReleaseYear). Source/Content/ has no folder fo
 
 To add it:
 
-1. Add the year and its framework to ``releases`` in ``Packages.json``, and merge this change first.
+1. Add the year and its frameworks to ``releases`` in ``Packages.json``, and merge this change first.
 2. Find the download links in [Autodesk Vault installers]($repositoryUrl/blob/main/Docs/Autodesk-Installers.md).
 3. Run the Import workflow with the inputs in [Development]($repositoryUrl/blob/main/Docs/Development.md#run-the-import-workflow).
 4. Review and merge the pull request of the import, then publish with the Release workflow.

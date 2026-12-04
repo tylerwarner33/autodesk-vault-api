@@ -13,10 +13,12 @@ examined yet. Replace this section with the results when you examine the first i
 | Item | Known (from the installed Vault Client and Vault SDK, 2025 to 2027) |
 | --- | --- |
 | Install folder | `%ProgramFiles%\Autodesk\Vault Client <year>\Explorer` holds the API DLLs. It has no XML documentation. |
-| Vault SDK | `%ProgramFiles%\Autodesk\Vault Client <year>\SDK\Setup.exe` installs `%ProgramFiles%\Autodesk\Autodesk Vault <year> SDK`. Its `bin\x64` folder holds the DLLs and the XML documentation. |
-| Framework of the client DLLs | 2025: `.NETFramework,Version=v4.7`. 2026: `.NETCoreApp,Version=v8.0`. 2027: `.NETCoreApp,Version=v10.0`. |
-| Framework of the SDK DLLs | 2025 and 2026: `v4.7`. 2027: `v4.8`. Not the framework of the client, so the packages do not use them. |
-| File versions | All API DLLs of a client release have the same version (2025.4: `30.4.28.0`, 2026.2: `31.2.115.0`, 2027.2: `32.2.162.0`). |
+| Vault SDK | `%ProgramFiles%\Autodesk\Vault Client <year>\SDK\Setup.exe` installs `%ProgramFiles%\Autodesk\Autodesk Vault <year> SDK`. Its `bin\x64` folder holds the .NET Framework DLLs, and `bin\x64\core` holds the .NET DLLs. Both hold the XML documentation. |
+| Framework of the client DLLs | 2025.4: `.NETFramework,Version=v4.7`. 2026.2: `.NETCoreApp,Version=v8.0`. 2027.2: `.NETCoreApp,Version=v10.0`. |
+| Framework of the SDK DLLs | `bin\x64`: `v4.7` (2025 and 2026), `v4.8` (2027). `bin\x64\core`: `v8.0` (2025 and 2026), `v10.0` (2027). |
+| Other copies | The Vault add-ins of Inventor, AutoCAD, and Revit (`ApplicationPlugins\Vault<product><year>.bundle\Contents`) have the .NET DLLs, also for 2025. They do not have `Autodesk.Connectivity.JobProcessor.Extensibility.dll`. The Office and Outlook add-ins (`DM Apps`) have .NET Framework DLLs, and only 7 of the 10 package DLLs. |
+| File versions | All API DLLs of a client release have the same version (2025.4: `30.4.28.0`, 2026.2: `31.2.115.0`, 2027.2: `32.2.162.0`). The .NET Framework and .NET copies of a release also have the same version. |
+| Public types | In 2025.4, the `net47` and `net8.0` DLLs have the same public types. The `net8.0` `Autodesk.Connectivity.WebServices.dll` adds one, `System.Web.Services.Protocols.SoapHeader`. |
 | Signatures | The DLLs have an Autodesk Authenticode signature. |
 | XML file names | Some end in `.XML` (ex. `Autodesk.Connectivity.WebServices.XML`). The import writes `.xml`. |
 
@@ -26,6 +28,7 @@ examined yet. Replace this section with the results when you examine the first i
 | Release (RTM) media, 2025 and 2026 | An extractor `.exe` and a `.7z` archive, with an administrative image of the Vault Client and its `.msi`. |
 | Update, 2025 and 2026 | An ODIS `.exe` with a `.7z` archive inside, which holds Windows Installer patches (`.msp`). |
 | 2027 and later | `.adix` packages (ZIP files with complete files). An update needs no release media. |
+| .NET DLLs of 2025 | Not in the Vault Client files that the import reads. The import gets them with `-FrameworkFolder`. If the release media holds the Vault SDK or the CAD add-ins with all 10 DLLs, the import can read them from it in a later change. |
 
 The import does not need the folder and package names of the installer. It finds the Vault Client files by the path
 of the first package of `Packages.json` (`...\Explorer\Autodesk.Connectivity.Extensibility.Framework.dll`):
@@ -105,9 +108,12 @@ Then it continues at step 5.
 5. **Check the result.** Each `.dll` must have a valid Autodesk signature. After the patches, the first package DLL
 	must have the major and minor version of the last patch. A warning tells when the DLLs do not all have the same
 	version.
-6. **Add the XML documentation** from `-Documentation`, or keep the XML files of the folder that the import replaces.
-	Each XML file must document the assembly of its name.
-7. **Write `Source/Content/<version>/`** and remove the older folder of that year. If the folder of that version
+6. **Find the frameworks.** `Packages.json` gives the frameworks of the version. The target framework of the DLLs
+	must be one of them. For a version with two frameworks (2025), `-FrameworkFolder` gives the DLLs of the other one,
+	with the same checks and the same update version. Stop if a framework has no DLLs.
+7. **Add the XML documentation** from `-Documentation` to each framework, or keep the XML files of the folder that
+	the import replaces. Each XML file must document the assembly of its name.
+8. **Write `Source/Content/<version>/<framework>/`** and remove the older folder of that year. If the folder of that version
 	exists, stop, unless the `force` input (`-Force`) is on. The workflow then builds the packages and opens a pull
 	request with the URLs. Publish only after the merge, with the Release workflow.
 

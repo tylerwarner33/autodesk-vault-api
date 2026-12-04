@@ -15,10 +15,10 @@ How to build the packages and add a Vault release or update. To publish them, re
 
 | Path | Contents |
 | --- | --- |
-| `Packages.json` | The packages, their dependencies, and the framework of each release. Their order is the build order. |
+| `Packages.json` | The packages, their dependencies, and the frameworks of each update. Their order is the build order. |
 | `Scripts/` | The import and build scripts |
 | `Source/` | The pack project |
-| `Source/Content/` | The Autodesk files, one folder for each release (the newest update) |
+| `Source/Content/` | The Autodesk files, one folder for each release (the newest update), with one folder for each framework |
 | `.nuget/` | The icon of the packages |
 | `.github/workflows/` | The manual Import and Release workflows, and the weekly Track Updates workflow |
 | `artifacts/` | The built packages. Not in Git. |
@@ -37,15 +37,50 @@ To build one version as a prerelease:
 ./Scripts/Build-Packages.ps1 -Version 2027.2.0 -Suffix beta.1
 ```
 
-The pack project maps the source folder to the package folder with two items, one for the DLL and one for the XML
-documentation (when it exists):
+The build gives the pack project the frameworks of the version from `Packages.json`. The project targets each of them,
+so the package gets a dependency group for each framework. For each framework, it maps the source folder to the
+package folder, for the DLL and the XML documentation (when it exists):
 
-```xml
-<Content Include="Content\$(ContentVersion)\$(LibraryName).dll" PackagePath="ref\$(TargetFramework)\" />
+```
+Source/Content/2025.4.0/net47/<assembly>.dll   ->  ref/net47/<assembly>.dll
+Source/Content/2025.4.0/net8.0/<assembly>.dll  ->  ref/net8.0/<assembly>.dll
 ```
 
 The names are exact. A wildcard (`$(LibraryName).*`) is not correct here: `Autodesk.DataManagement.Client.Framework.*`
 also finds the files of `Autodesk.DataManagement.Client.Framework.Vault`.
+
+### Frameworks
+
+`releases` in `Packages.json` gives the frameworks from the first update that uses them:
+
+```json
+"2025": { "2025.0": [ "net47", "net8.0" ], "2025.5": [ "net47", "net10.0" ] },
+"2026": { "2026.0": [ "net8.0" ], "2026.4": [ "net10.0" ] },
+```
+
+A version gets the frameworks of the newest update that is not after it (ex. 2026.3.0 gets `net8.0`).
+`Scripts/Get-PackageFramework.ps1` has this rule, and the build and the import use it.
+
+| Release | Frameworks | Why |
+| --- | --- | --- |
+| 2020 to 2024 | `net47` | The Vault Client is .NET Framework. |
+| 2025 | `net47` and `net8.0` (from 2025.5, `net10.0`) | The Vault Client and its extensions are .NET Framework. The Vault add-ins of Inventor, AutoCAD, and Revit 2025 are .NET 8. |
+| 2026 | `net8.0` (from 2026.4, `net10.0`) | The Vault Client is .NET. Autodesk does not support .NET Framework for its extensions. |
+| 2027 | `net10.0` | As 2026. |
+
+The Vault SDK of 2026 and later also has .NET Framework DLLs, for programs outside the Vault Client (ex. Navisworks).
+The packages do not include them, so an extension cannot compile for a framework that the Vault Client does not load.
+
+Sources:
+
+- [Does the Autodesk Vault 2026 SDK support .NET 8 in Vault?](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Does-the-Vault-2026-SDK-support-NET-8.html)
+- [dotnet 10 SDK folders](https://forums.autodesk.com/t5/vault-customization-forum/dotnet-10-sdk-folders/td-p/14203329)
+	(an Autodesk engineer gives the .NET version of each update)
+- [Autodesk Desktop Products 2025/2026: .NET 10 Updates](https://blog.autodesk.io/autodesk-desktop-products-2025-2026-net-10-updates/)
+
+A .NET change in an update is a breaking change for a consumer with a floating version (ex. `2026.*`): NuGet
+selects the newest version first, and then fails if it has no compatible framework. Publish the last update of the
+old framework (ex. 2026.3) before you import the first update of the new framework.
 
 ## Test a package
 
@@ -68,11 +103,13 @@ cache and build the same version again, NuGet keeps the old copy: delete
 | File | Source |
 | --- | --- |
 | `.dll` | The `Explorer` folder of the Vault Client (ex. `%ProgramFiles%\Autodesk\Vault Client 2027\Explorer`). These are the assemblies that the Vault Client loads. Each update changes them. |
+| `.dll` of the second framework of 2025 | The `bin\x64\core` folder of the Vault SDK 2025 (`.NET 8`). The Vault add-ins of the CAD products have the same DLLs, but not `Autodesk.Connectivity.JobProcessor.Extensibility.dll`. |
 | `.xml` | The `bin\x64` folder of the Vault SDK (ex. `%ProgramFiles%\Autodesk\Autodesk Vault 2027 SDK\bin\x64`). The Vault Client has no XML documentation. |
 
-Do not take the DLLs from the Vault SDK. In the SDK of 2026 and 2027, the DLLs are .NET Framework (`v4.7` and `v4.8`),
-but the Vault Client loads .NET 8 (2026) and .NET 10 (2027) DLLs. The SDK also gets fewer updates than the Vault
-Client. The XML documentation of the SDK describes the same API, so it is correct with the newer DLLs.
+The Vault SDK has two sets of DLLs: .NET Framework in `bin\x64`, and .NET in `bin\x64\core`. For 2026 and later, do
+not take the DLLs from the Vault SDK: the SDK gets fewer updates than the Vault Client (ex. the SDK 2026 is
+`31.1.103.0`, and the Vault Client 2026.2 is `31.2.115.0`). The XML documentation of the SDK describes the same API,
+so it is correct with the newer DLLs.
 
 All DLLs of a Vault Client release have the same file version. The major version is the year minus 1995, and the
 minor version is the update (ex. `31.2.115.0` is 2026.2). The build number is not a hotfix number, so the import gives
@@ -123,9 +160,10 @@ import in the same pull request.
 
 ### Add a new release (ex. 2028)
 
-1. Add the year and its .NET framework to `releases` in `Packages.json` (ex. `"2028": "net10.0"`). Use the
-	framework of the Vault Client DLLs of that release. Merge this change first: the import stops for a year that is
-	not in `releases`.
+1. Add the year and its .NET framework to `releases` in `Packages.json` (ex. `"2028": { "2028.0": [ "net10.0" ] }`).
+	Use the framework of the Vault Client DLLs of that release. Merge this change first: the import stops for a year
+	that is not in `releases`, and for DLLs of another framework.
+	If Autodesk changes the .NET version in an update, add that update the same way (ex. `"2028.4": [ "net12.0" ]`).
 2. Run the import on your computer with only `-Media` (the `.7z` of the direct download) and `-Documentation` (the
 	`bin\x64` folder of the Vault SDK of that release). Open a pull request that adds `<year>.0.0`.
 3. Publish it with the Release workflow. To publish before the first update, you can give a **suffix**
@@ -144,6 +182,8 @@ If the import stops for a new release, Autodesk can have changed the installer:
 | "The release media must hold one ..." | The Vault Client files moved, or the media holds more than one copy | `folder` in `Packages.json`, or `Find-MediaTree` in the script |
 | "No .adix package ... holds ..." | The `.adix` packages use another install folder name | The `VFS\ProgramFilesX64\Autodesk\...Vault...` pattern in `Expand-AdixPackage` |
 | A wrong package version | A new version scheme | Run with `-Version`, then fix `Get-PackageVersion` |
+| "The DLLs are ... Packages.json gives ..." | Autodesk changed the .NET version in this update | Add the update to `releases` in `Packages.json` |
+| "... also needs the ... DLLs" | A version of 2025, without the second framework | Give `-FrameworkFolder` (run the import on your computer) |
 | "does not have a valid Autodesk signature" | A new signing certificate | Examine the certificate before you change the check |
 
 ### Run the import on your computer
@@ -153,6 +193,15 @@ You also need [7-Zip](https://www.7-zip.org/). A source can be a URL or a file t
 ```powershell
 ./Scripts/Import-VaultApi.ps1 -Media '<release media .7z URL or path>' -Update '<update .exe URL or path>' -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2026 SDK\bin\x64"
 ```
+
+For Vault 2025, also give the folder of the .NET DLLs of the same update. The import checks their signature, version,
+and framework:
+
+```powershell
+./Scripts/Import-VaultApi.ps1 -Media '<release media .7z>' -Update '<update .exe>' -FrameworkFolder "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64\core" -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64"
+```
+
+The runner of the Import workflow has no Vault SDK, so an import of 2025 runs on your computer.
 
 An update with `.adix` packages needs no release media:
 
@@ -169,9 +218,10 @@ The import removes the older folder of the same release, and stops if a newer fo
 ### Files from a local installation
 
 The files of 2020 to 2023 can come from installer media and local installations, as the Inventor packages did. Put
-the DLLs of the `Explorer` folder and the XML files of the SDK `bin\x64` folder in `Source/Content/<version>/`, with
-the names of `Packages.json` (the XML extension in lowercase). Check the Autodesk signature of each DLL first:
+the DLLs of the `Explorer` folder and the XML files of the SDK `bin\x64` folder in
+`Source/Content/<version>/<framework>/` (ex. `Source/Content/2023.0.0/net47/`), with the names of `Packages.json` (the
+XML extension in lowercase). Check the Autodesk signature of each DLL first:
 
 ```powershell
-Get-ChildItem 'Source/Content/2023.0.0' -Filter *.dll | Get-AuthenticodeSignature | Format-Table Status, Path
+Get-ChildItem 'Source/Content/2023.0.0' -Filter *.dll -Recurse | Get-AuthenticodeSignature | Format-Table Status, Path
 ```
