@@ -80,7 +80,9 @@ Sources:
 
 A .NET change in an update is a breaking change for a consumer with a floating version (ex. `2026.*`): NuGet
 selects the newest version first, and then fails if it has no compatible framework. Publish the last update of the
-old framework (ex. 2026.3) before you import the first update of the new framework.
+old framework (ex. 2026.3) before you import the first update of the new framework. Autodesk Account gives only the
+newest update, so do this when the update comes out. 2026.3 was not imported, so `2026.0.0` is the only `net8.0`
+version of 2026.
 
 ## Test a package
 
@@ -185,7 +187,7 @@ If the import stops for a new release, Autodesk can have changed the installer:
 | "No .adix package ... holds ..." | The `.adix` packages use another install folder name | The `VFS\ProgramFilesX64\Autodesk\...Vault...` pattern in `Expand-AdixPackage` |
 | A wrong package version | A new version scheme | Run with `-Version`, then fix `Get-PackageVersion` |
 | "The DLLs are ... Packages.json gives ..." | Autodesk changed the .NET version in this update | Add the update to `releases` in `Packages.json` |
-| "... also needs the ... DLLs" | A version of 2025, without the second framework | Give `-FrameworkFolder` (run the import on your computer) |
+| "... also needs the ... DLLs" | A version of 2025, without the second framework | Give `-MediaFrameworkFolder` (run the import on your computer) |
 | "does not have a valid Autodesk signature" | A new signing certificate | Examine the certificate before you change the check |
 
 ### Run the import on your computer
@@ -196,16 +198,17 @@ You also need [7-Zip](https://www.7-zip.org/). A source can be a URL or a file t
 ./Scripts/Import-VaultApi.ps1 -Media '<release media .7z URL or path>' -Update '<update .exe URL or path>' -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2026 SDK\bin\x64"
 ```
 
-For Vault 2025, also give the folder of the .NET DLLs of the same update. The import checks their signature, version,
-and framework:
+For Vault 2025, also give the folders of the media that hold the .NET DLLs (the Vault add-ins of Inventor and Revit).
+The patches change them with the other DLLs, so they have the version of the update. The import checks their
+signature, version, and framework:
 
 ```powershell
-./Scripts/Import-VaultApi.ps1 -Media '<release media .7z>' -Update '<update .exe>' -FrameworkFolder "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64\core" -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64"
+./Scripts/Import-VaultApi.ps1 -Media '<release media .7z>' -Update '<update .exe>' -MediaFrameworkFolder 'x64\CC\PD\ADSK\Plgin\INV\Cont','x64\CC\PD\ADSK\Plgin\REVIT\Cont' -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64"
 ```
 
-The runner of the Import workflow has no Vault SDK, so an import of 2025 runs on your computer. The .NET DLLs must
-have the version of the Vault Client files, so the RTM import (`2025.0.0`) needs the `core` folder of the Vault SDK
-2025 RTM, not of a newer SDK.
+The Import workflow has no input for `-MediaFrameworkFolder`, so an import of 2025 runs on your computer.
+`-FrameworkFolder` gives a folder of DLLs on your computer instead (ex. the `bin\x64\core` folder of the Vault SDK).
+Those DLLs must have the version of the Vault Client files.
 
 An update with `.adix` packages needs no release media:
 
