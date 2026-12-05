@@ -222,8 +222,14 @@ For a release before 2025, `-Media` also accepts the `.zip` file of the installe
 ./Scripts/Import-VaultApi.ps1 -Media "$env:USERPROFILE\Downloads\Vault_Professional_Client_2023_RTM.zip" -Update '<folder>\Autodesk_VaultClient_2023.6.2_Update.exe' -Version 2023.6.2
 ```
 
-A hotfix update can need the update before it (ex. 2021.4.1 needs 2021.4). Read
-[Tests](Autodesk-Installers.md#tests).
+A hotfix update can need the update before it (ex. 2021.4.1 needs 2021.4). Give both updates. The import applies
+their patches in sequence:
+
+```powershell
+./Scripts/Import-VaultApi.ps1 -Media "$env:USERPROFILE\Downloads\Vault_Professional_Client_2021.zip" -Update '<folder>\Autodesk_VaultClient_2021.4_Update.exe', '<folder>\Autodesk_Vault_2021.4.1_Update_(Client).exe' -Version 2021.4.1
+```
+
+Read [Tests](Autodesk-Installers.md#tests) for the updates of 2020 to 2024.
 
 An update import removes the older update folder of the same release, keeps the `<year>.0.0` folder, and stops if a
 newer update folder exists. An RTM import (only `-Media`) keeps the update folder. Each import stops if the folder of
