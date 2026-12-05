@@ -22,7 +22,7 @@ assumed that the Vault Client installers have the same formats as the Inventor i
 | Hotfix updates | A hotfix can need the update before it. `2023.6.2` holds `2023.6` and `2023.6.2`, and `2024.5.2` holds `2024.5` and `2024.5.2`. `2020.3.8` targets `2020.3` (`25.3.22.0`), and `2021.4.1` targets `2021.4` (`26.4.7.0`), but they do not hold that update. Give both updates to `-Update`. |
 | Hotfix file versions | A hotfix changes only some DLLs. After `2023.6.2`, 3 DLLs are `28.6.15.20`, and 7 stay `28.6.15.0`. The file version gives no hotfix number, so give `-Version`. |
 | Framework | The DLLs of 2020 to 2024 are `.NETFramework,Version=v4.7` or older (the `net47` folder). |
-| Vault SDK | The media holds `...\SDK\Setup.exe` of the Vault SDK (`x64\VP\PF\ADSK\VP\SDK\` in 2020, `x64\CC\PF\ADSK\Vault\SDK\` from 2021). It has an Autodesk signature. It is a Delphi setup program that 7-Zip cannot open, so the import cannot get the XML documentation from the media. Extract only `Setup.exe` from the media, and run it to install the SDK without the Vault Client. |
+| Vault SDK | The media holds `...\SDK\Setup.exe` of the Vault SDK (`x64\VP\PF\ADSK\VP\SDK\` in 2020, `x64\CC\PF\ADSK\Vault\SDK\` from 2021). It has an Autodesk signature. It is a Delphi setup program that 7-Zip cannot open, so the import cannot get the XML documentation from the media. Extract only `Setup.exe` from the media, and run it to install the SDK without the Vault Client, to `%ProgramFiles%\Autodesk\Autodesk Vault <year> SDK`. Its `bin\x64` folder has 9 XML files: one for each package, but not `Autodesk.Connectivity.WebServices.WCF`. Give it to `-Documentation`. |
 | Vault Server media | `VP_Server_2024.zip` is the Vault Server media. It holds no Vault Client files. Use `VP_Client_2024.zip`. |
 
 | Item | Known (from the installed Vault Client and Vault SDK, 2025 to 2027) |
@@ -165,3 +165,7 @@ On 2026-12-05, with installer files from Autodesk Account, on a local computer:
 Each DLL has a valid Autodesk signature. A `net48` project built against each version with 0 warnings, and no
 Autodesk DLL went to its output folder. After the change to two images, the imports of `2022.6.0` and `2023.6.2` gave
 the same bytes as before.
+
+Each import then ran again with `-Force` and `-Documentation` (the `bin\x64` folder of the Vault SDK of that year,
+installed from the media). Each version got 9 XML files, and no DLL changed. The SDK of the media is the RTM SDK, so
+the update folders have the XML documentation of the RTM.
