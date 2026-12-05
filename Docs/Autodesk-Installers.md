@@ -8,7 +8,7 @@ the API files from them. Read [Development](Development.md) for the steps to add
 The import uses the same design as the
 [Inventor import](https://github.com/tylerwarner33/autodesk-inventor-api/blob/main/Docs/Autodesk-Installers.md). It
 assumed that the Vault Client installers have the same formats as the Inventor installers. The installers of 2020 to
-2024 were examined on 2026-12-05 (read [Tests](#tests)). The installers of 2025 to 2027 are not examined yet.
+2027 were examined on 2026-12-05 (read [Tests](#tests)).
 
 | Item | Examined (installer media and updates, 2020 to 2024) |
 | --- | --- |
@@ -37,13 +37,16 @@ assumed that the Vault Client installers have the same formats as the Inventor i
 | Signatures | The DLLs have an Autodesk Authenticode signature. |
 | XML file names | Some end in `.XML` (ex. `Autodesk.Connectivity.WebServices.XML`). The import writes `.xml`. |
 
-| Item | Assumed (check with the first installers) |
+| Item | Examined (installer media and updates, 2025 to 2027) |
 | --- | --- |
-| Download host | Public Autodesk CDN links (`efulfillment.autodesk.com`, `up1.autodesk.com`). |
-| Release (RTM) media, 2025 and 2026 | An extractor `.exe` and a `.7z` archive, with an administrative image of the Vault Client and its `.msi`. |
-| Update, 2025 and 2026 | An ODIS `.exe` with a `.7z` archive inside, which holds Windows Installer patches (`.msp`). |
-| 2027 and later | `.adix` packages (ZIP files with complete files). An update needs no release media. |
-| .NET DLLs of 2025 | Not in the Vault Client files that the import reads. The import gets them with `-FrameworkFolder`. If the release media holds the Vault SDK or the CAD add-ins with all 10 DLLs, the import can read them from it in a later change. |
+| Download host | `efulfillment.autodesk.com`. Autodesk Account gives a link with a `session_id` query. The file has the same URL without it. |
+| Release (RTM) media | A `.7z` of the installer media (ex. `VPC2026_ENU_64bit_DB_002_002.7z`), about 4 GB. It has the same two images as 2024: `x64\CC\ClientCore.msi` (8 DLLs) and `x64\VP\VaultPro.msi` (2 DLLs). |
+| Update | An ODIS `.exe` (ex. `Autodesk_VaultClient_2026.4_Update.exe`) with `x64\Client\VaultClient.<version>.msp`, as in 2022 to 2024. 2027 also uses `.msp` patches, not `.adix` packages. |
+| .NET DLLs of 2025 | The Vault add-ins in the media hold them: `x64\CC\PD\ADSK\Plgin\INV\Cont\` has 9 (not `Autodesk.Connectivity.JobProcessor.Extensibility.dll`), and `x64\CC\PD\ADSK\Plgin\REVIT\Cont\` has 8 (with it). Both are in `ClientCore.msi`, so the patch also changes them: the RTM DLLs are `net8.0`, and the `2025.5` DLLs are `net10.0`. Give both folders to `-MediaFrameworkFolder`. The import takes each DLL from the first folder that holds it. |
+| Framework | `2025.0`: `net47` and `net8.0`. `2025.5`: `net47` and `net10.0`. `2026.0`: `net8.0`. `2026.4`: `net10.0`. `2027.0` and `2027.2`: `net10.0`. |
+| Vault SDK | The installed SDK of 2025 is the `2025.4` SDK (`30.4.28.0`), of 2026 `31.1.103.0`, and of 2027 `32.0.71.0`. The import uses the XML files of `bin\x64` for each framework. |
+| Interface change | 2026 adds `IExplorerExtension.DockPanels()`. An extension for 2025 that implements `IExplorerExtension` does not compile against 2026 without it. |
+| Older updates | Autodesk Account gives only the newest update. `2026.3`, the last `net8.0` update of 2026, is not available. |
 
 The import does not need the folder and package names of the installer:
 
@@ -131,8 +134,10 @@ Then it continues at step 5.
 	must have the major and minor version of the last patch. A warning tells when the DLLs do not all have the same
 	version.
 6. **Find the frameworks.** `Packages.json` gives the frameworks of the version. The target framework of the DLLs
-	must be one of them. For a version with two frameworks (2025), `-FrameworkFolder` gives the DLLs of the other one,
-	with the same checks and the same update version. Stop if a framework has no DLLs.
+	must be one of them. For a version with two frameworks (2025), `-MediaFrameworkFolder` gives the folders of the
+	media that hold the DLLs of the other one. The patches change them with the other DLLs. `-FrameworkFolder` gives a
+	folder on the computer instead. Both get the same checks and must have the same update version. Stop if a framework
+	has no DLLs.
 7. **Add the XML documentation** from `-Documentation` to each framework, or keep the XML files of the folder of
 	that version, or else of the newest other folder of the release. Each XML file must document the assembly of its
 	name.
@@ -169,3 +174,20 @@ the same bytes as before.
 Each import then ran again with `-Force` and `-Documentation` (the `bin\x64` folder of the Vault SDK of that year,
 installed from the media). Each version got 9 XML files, and no DLL changed. The SDK of the media is the RTM SDK, so
 the update folders have the XML documentation of the RTM.
+
+On 2026-12-05, with installer files from Autodesk Account, on a local computer, with `-Documentation` (the `bin\x64`
+folder of the installed Vault SDK of that year):
+
+| Sources | Result | Notes |
+| --- | --- | --- |
+| `VPC2025_ENU_64bit_DB_002_002.7z` with `-MediaFrameworkFolder` | `2025.0.0`, `30.0.91.0`, `net47` and `net8.0` | `net8.0` DLLs from the Inventor and Revit add-ins of the media. |
+| `VPC2025_ENU_64bit_DB_002_002.7z` + `Autodesk_VaultClient_2025.5_Update.exe` with `-MediaFrameworkFolder` | `2025.5.0`, `30.5.43.0`, `net47` and `net10.0` | The patch changed the add-in DLLs from `net8.0` to `net10.0`. |
+| `VPC2026_ENU_64bit_DB_002_002.7z` | `2026.0.0`, `31.0.84.0`, `net8.0` | |
+| `VPC2026_ENU_64bit_DB_002_002.7z` + `Autodesk_VaultClient_2026.4_Update.exe` | `2026.4.0`, `31.4.59.0`, `net10.0` | |
+| `VPC2027_ENU_64bit_DB_002_002.7z` | `2027.0.0`, `32.0.71.0`, `net10.0` | |
+| `VPC2027_ENU_64bit_DB_002_002.7z` + `Autodesk_VaultClient_2027.2_Update.exe` | `2027.2.0`, `32.2.162.0`, `net10.0` | |
+
+Each DLL has a valid Autodesk signature, and each framework folder has 10 DLLs and 9 XML files. A project built
+against each version with 0 warnings, for each framework of the version (`net48`, `net8.0-windows`,
+`net10.0-windows`), and no Autodesk DLL went to its output folder. A `net8.0-windows` project fails to restore
+`2026.4.0` (NU1202), and a `net48` project fails to restore `2026.0.0`. Both are correct.

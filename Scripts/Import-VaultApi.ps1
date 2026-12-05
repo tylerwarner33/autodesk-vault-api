@@ -64,6 +64,13 @@
 	folder of the Vault SDK 2025, which holds the .NET 8 DLLs). Each DLL must have a valid Autodesk signature, the
 	update version of the installer files, and a framework of Packages.json for this version.
 
+.PARAMETER MediaFrameworkFolder
+	One or more folders in the release media (archive paths) with the package DLLs of another framework. The import
+	takes each DLL from the first folder that holds it, applies the patches of the updates to it like to the client
+	files, and checks it like the DLLs of -FrameworkFolder. Ex. for 2025, the .NET 8 DLLs of the Inventor add-in (9
+	DLLs) and the Revit add-in (also Autodesk.Connectivity.JobProcessor.Extensibility.dll):
+	'x64\CC\PD\ADSK\Plgin\INV\Cont', 'x64\CC\PD\ADSK\Plgin\REVIT\Cont'.
+
 .PARAMETER Version
 	Replaces the version that the script reads from the files. Use it for a hotfix (ex. 2026.2.1), because the
 	file version gives no hotfix number.
@@ -99,6 +106,8 @@ param(
 
 	[string[]] $FrameworkFolder,
 
+	[string[]] $MediaFrameworkFolder,
+
 	[ValidatePattern('^\d{4}\.\d+\.\d+$')]
 	[string] $Version,
 
@@ -120,10 +129,20 @@ $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $manifest = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Packages.json') -Raw | ConvertFrom-Json
 $contentFolder = Join-Path $repositoryRoot 'Source' 'Content'
 
-# The files to look for: each DLL, and the XML documentation of the Vault SDK when -Documentation gives it.
+# The files to look for: each DLL, and the XML documentation of the Vault SDK when -Documentation gives it. Key finds the
+# image of a file.
 $wantedFiles = @(foreach ($package in $manifest.packages) {
-		[pscustomobject]@{ Folder = $package.folder.Replace('/', '\'); Name = "$($package.assembly).dll"; Assembly = $package.assembly; Xml = $package.xml }
+		[pscustomobject]@{ Folder = $package.folder.Replace('/', '\'); Name = "$($package.assembly).dll"; Assembly = $package.assembly; Xml = $package.xml; Key = "$($package.assembly).dll" }
 	})
+
+# The same DLLs from -MediaFrameworkFolder: the DLLs of another framework in the release media (ex. the .NET 8 DLLs
+# of the CAD add-ins of 2025). The updates patch them with the client files.
+$mediaFrameworkFiles = @(if ($MediaFrameworkFolder) {
+		foreach ($wantedFile in $wantedFiles) {
+			[pscustomobject]@{ Folder = $wantedFile.Folder; Name = $wantedFile.Name; Assembly = $wantedFile.Assembly; Xml = $wantedFile.Xml; Key = "framework\$($wantedFile.Name)" }
+		}
+	})
+$mediaFiles = @($wantedFiles) + @($mediaFrameworkFiles)
 
 # The first package finds the Vault Client tree in an installer.
 $anchorFile = $wantedFiles[0]
@@ -147,7 +166,7 @@ function New-MediaImage([string] $MediaRoot, [string] $InstallRoot, [string] $Cl
 }
 $script:defaultImage = New-MediaImage 'x64\VAULT' 'PF' $anchorFile.Folder $null
 
-# The image of each wanted file, by file name. A file that is not in it is in the default image.
+# The image of each wanted file, by its Key. A file that is not in it is in the default image.
 $script:fileImages = @{}
 
 function Get-SevenZip {
@@ -354,7 +373,7 @@ function Copy-FrameworkFolder([string] $SourceFolder, [string[]] $Frameworks, [s
 }
 
 function Get-FileImage([pscustomobject] $WantedFile) {
-	$script:fileImages[$WantedFile.Name] ?? $script:defaultImage
+	$script:fileImages[$WantedFile.Key] ?? $script:defaultImage
 }
 
 # The path of a wanted file under the MediaRoot of its image (ex. PF\ADSK\Vault\Exp\<file>), as the File table of the
@@ -595,22 +614,7 @@ function Find-MediaTree([string[]] $ArchiveEntries) {
 	}
 
 	$msiEntries = @(foreach ($clientFolder in $clientFolders) {
-			$folderParts = $clientFolder.Split('\')
-			$image = $null
-			for ($rootLength = $folderParts.Count - 2; $rootLength -ge 1 -and -not $image; $rootLength--) {
-				$rootFolder = $folderParts[0..($rootLength - 1)] -join '\'
-				$rootMsiEntries = @($ArchiveEntries | Where-Object { $_ -match '\.msi$' -and (Split-Path $_) -eq $rootFolder })
-				if ($rootMsiEntries.Count -gt 1) {
-					throw "The release media has more than one .msi in $($rootFolder): $($rootMsiEntries -join ', ')."
-				}
-				if ($rootMsiEntries.Count -eq 1) {
-					$image = New-MediaImage $rootFolder ($folderParts[$rootLength..($folderParts.Count - 2)] -join '\') $folderParts[-1] $rootMsiEntries[0]
-				}
-			}
-			if (-not $image) {
-				throw "No folder above '$clientFolder' holds an .msi, so it is not in an administrative image."
-			}
-
+			$image = Find-FolderImage $ArchiveEntries $clientFolder
 			foreach ($fileName in $filesByFolder[$clientFolder]) {
 				$script:fileImages[$fileName] = $image
 			}
@@ -618,7 +622,39 @@ function Find-MediaTree([string[]] $ArchiveEntries) {
 			$image.Msi
 		})
 
-	return $msiEntries
+	# Each DLL of -MediaFrameworkFolder comes from the first folder that holds it (ex. the Inventor add-in has 9, and
+	# the Revit add-in also has Autodesk.Connectivity.JobProcessor.Extensibility.dll).
+	foreach ($mediaFrameworkFile in $mediaFrameworkFiles) {
+		$sourceFolder = $MediaFrameworkFolder | Where-Object { $filesByFolder[$_] -contains $mediaFrameworkFile.Name } | Select-Object -First 1
+		if (-not $sourceFolder) {
+			throw "No folder of -MediaFrameworkFolder holds $($mediaFrameworkFile.Name). The folders hold: $(($MediaFrameworkFolder | ForEach-Object { "$_ ($(@($filesByFolder[$_]).Count))" }) -join ', ')."
+		}
+		$image = Find-FolderImage $ArchiveEntries $sourceFolder
+		$script:fileImages[$mediaFrameworkFile.Key] = $image
+		$msiEntries += $image.Msi
+	}
+	if ($mediaFrameworkFiles.Count -gt 0) {
+		Write-Host "The DLLs of the other framework are in $(($mediaFrameworkFiles | Group-Object { (Get-FileImage $_).MediaRoot + '\' + (Get-InstallPath $_ | Split-Path) } | ForEach-Object { "$($_.Name) ($($_.Count))" }) -join ', ')."
+	}
+
+	return @($msiEntries | Sort-Object -Unique)
+}
+
+# The image of a folder of the release media: the nearest folder above it with one .msi is MediaRoot.
+function Find-FolderImage([string[]] $ArchiveEntries, [string] $Folder) {
+	$folderParts = $Folder.Split('\')
+	for ($rootLength = $folderParts.Count - 2; $rootLength -ge 1; $rootLength--) {
+		$rootFolder = $folderParts[0..($rootLength - 1)] -join '\'
+		$rootMsiEntries = @($ArchiveEntries | Where-Object { $_ -match '\.msi$' -and (Split-Path $_) -eq $rootFolder })
+		if ($rootMsiEntries.Count -gt 1) {
+			throw "The release media has more than one .msi in $($rootFolder): $($rootMsiEntries -join ', ')."
+		}
+		if ($rootMsiEntries.Count -eq 1) {
+			return New-MediaImage $rootFolder ($folderParts[$rootLength..($folderParts.Count - 2)] -join '\') $folderParts[-1] $rootMsiEntries[0]
+		}
+	}
+
+	throw "No folder above '$Folder' holds an .msi, so it is not in an administrative image."
 }
 
 # Extracts the wanted files and the .msi of the release media to the release media tree.
@@ -638,7 +674,7 @@ function Expand-Media([string] $MediaPath, [string] $OutputFolder, [string] $Wor
 	# top folder (ex. Vault_Professional_Client_2020\x64\VP\...), which becomes part of MediaRoot.
 	$archiveEntries = @(Get-ArchiveEntry $MediaPath)
 	$msiEntries = @(Find-MediaTree $archiveEntries)
-	$fileEntries = @($wantedFiles | ForEach-Object { "$((Get-FileImage $_).MediaRoot)\$(Get-InstallPath $_)" })
+	$fileEntries = @($mediaFiles | ForEach-Object { "$((Get-FileImage $_).MediaRoot)\$(Get-InstallPath $_)" })
 	$null = Invoke-SevenZip (@('x', $MediaPath, "-o$OutputFolder", '-y') + $msiEntries + $fileEntries)
 }
 
@@ -754,7 +790,7 @@ function Expand-UpdatePatch([string[]] $UpdatePaths, [bool] $HasMsi, [string] $W
 # patches. With the .msi of the image, its tables map the cabinet keys to folders. Without it (the RTM files of -Base),
 # the keys are matched by file name (ex. _Autodesk.Connectivity.WebServices.dll_<GUID>).
 function Install-UpdatePatch([string[]] $UpdatePaths, [string] $MediaTree, [string] $WorkPath) {
-	$imageGroups = @($wantedFiles | Where-Object { Test-Path -LiteralPath (Get-TreePath $MediaTree $_) } |
+	$imageGroups = @($mediaFiles | Where-Object { Test-Path -LiteralPath (Get-TreePath $MediaTree $_) } |
 			Group-Object { $image = Get-FileImage $_; "$($image.MediaRoot)|$($image.Msi)" })
 	$hasMsi = [bool] (Get-FileImage $imageGroups[0].Group[0]).Msi
 
@@ -905,6 +941,9 @@ if (-not $Media -and -not $Update) {
 if ($Base -and ($Media -or -not $Update)) {
 	throw 'Give -Base with -Update, and without -Media.'
 }
+if ($MediaFrameworkFolder -and -not $Media) {
+	throw 'Give -MediaFrameworkFolder with -Media. It names folders of the release media.'
+}
 if ($Base -and -not (Test-Path -LiteralPath $Base -PathType Container)) {
 	throw "The base folder '$Base' does not exist."
 }
@@ -1019,6 +1058,16 @@ try {
 
 	foreach ($frameworkSource in $FrameworkFolder) {
 		$null = Copy-FrameworkFolder $frameworkSource $frameworks $packageVersion $installerVersion $stagingFolder
+	}
+
+	if ($mediaFrameworkFiles.Count -gt 0) {
+		# The DLLs of -MediaFrameworkFolder go to a folder of their own, and get the checks of -FrameworkFolder.
+		$mediaFrameworkFolderPath = Join-Path $workPath 'media-framework'
+		$null = New-Item -ItemType Directory -Path $mediaFrameworkFolderPath
+		foreach ($mediaFrameworkFile in $mediaFrameworkFiles) {
+			Copy-Item -LiteralPath (Get-TreePath $mediaTree $mediaFrameworkFile) -Destination (Join-Path $mediaFrameworkFolderPath $mediaFrameworkFile.Name)
+		}
+		$null = Copy-FrameworkFolder $mediaFrameworkFolderPath $frameworks $packageVersion $installerVersion $stagingFolder
 	}
 
 	$missingFrameworks = @($frameworks | Where-Object { -not (Test-Path -LiteralPath (Join-Path $stagingFolder $_)) })
