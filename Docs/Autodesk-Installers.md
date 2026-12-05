@@ -59,6 +59,12 @@ The weekly Track Updates workflow reads these pages. Read [Find new updates](Dev
 3. For the release media, open the product, select the arrow next to **Install**, and select **Direct download**.
 4. To get the URL and not the file, use **Copy Download Link**.
 
+Autodesk Account gives only the newest update of each release, and sometimes one update before it. When a newer
+update replaces an update, Autodesk removes the older one, also with the release date filter set to **All**. Import
+and publish each update while Autodesk Account gives it. A version that you do not publish then cannot be added
+later. This is the result for Inventor Professional on 2026-12-04, which gave 6 of the updates of 2024 to 2027
+([Inventor installers](https://github.com/tylerwarner33/autodesk-inventor-api/blob/main/Docs/Autodesk-Installers.md#autodesk-account)).
+
 Autodesk documentation:
 
 - [How to get a direct download link rather than web install file](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-get-a-direct-download-link-rather-than-web-install-file-for-Autodesk-software.html)
