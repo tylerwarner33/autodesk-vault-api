@@ -18,7 +18,7 @@ How to build the packages and add a Vault release or update. To publish them, re
 | `Packages.json` | The packages, their dependencies, and the frameworks of each update. Their order is the build order. |
 | `Scripts/` | The import and build scripts |
 | `Source/` | The pack project |
-| `Source/Content/` | The Autodesk files, one folder for each release (the newest update), with one folder for each framework |
+| `Source/Content/` | The Autodesk files, two folders for each release (the RTM `<year>.0.0` and the newest update), with one folder for each framework |
 | `.nuget/` | The icon of the packages |
 | `.github/workflows/` | The manual Import and Release workflows, and the weekly Track Updates workflow |
 | `artifacts/` | The built packages. Not in Git. |
@@ -117,7 +117,8 @@ minor version is the update (ex. `31.2.115.0` is 2026.2). The build number is no
 
 ## Add a release or an update
 
-`Source/Content/` keeps one folder for each release: the newest update. The import gets the files from the Autodesk
+`Source/Content/` keeps two folders for each release: the RTM (`<year>.0.0`) and the newest update. An add-in that
+must load in each update builds against the RTM. The import gets the files from the Autodesk
 download links, installs nothing, and runs no Autodesk program. [Autodesk Vault installers](Autodesk-Installers.md)
 tells where to find the links and how the import uses them.
 
@@ -154,8 +155,8 @@ The workflow imports the files, builds the packages to check them, and opens a p
 file versions. Review it, merge it, and publish with the Release workflow (read [Publishing](Publishing.md)). If the
 files are identical to the files in `Source/Content/`, the run opens no pull request and says so in its summary.
 
-The runner has no Vault SDK, so the workflow cannot add XML documentation. It keeps the XML files of the folder that
-it replaces. For a new release, run the import on your computer with `-Documentation`, or add the XML files after the
+The runner has no Vault SDK, so the workflow cannot add XML documentation. It keeps the XML files of the folder of
+that version, or else of the newest other folder of the release. For a new release, run the import on your computer with `-Documentation`, or add the XML files after the
 import in the same pull request.
 
 ### Add a new release (ex. 2028)
@@ -169,7 +170,8 @@ import in the same pull request.
 3. Publish it with the Release workflow. To publish before the first update, you can give a **suffix**
 	(ex. `beta.1`).
 4. For each update, run the Import workflow with only **update** (or with **media** and **update** for an update
-	with Windows Installer patches). Each pull request replaces the older folder of the release. Publish each one.
+	with Windows Installer patches). Each pull request replaces the older update folder of the release, and keeps the `<year>.0.0` folder. Publish
+	each one.
 
 The import supports only the releases that Autodesk supports: the current release and the three before it. When a
 new release comes out, the oldest one drops out. Its folder and its packages stay as they are, and it gets no more
@@ -201,7 +203,9 @@ and framework:
 ./Scripts/Import-VaultApi.ps1 -Media '<release media .7z>' -Update '<update .exe>' -FrameworkFolder "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64\core" -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64"
 ```
 
-The runner of the Import workflow has no Vault SDK, so an import of 2025 runs on your computer.
+The runner of the Import workflow has no Vault SDK, so an import of 2025 runs on your computer. The .NET DLLs must
+have the version of the Vault Client files, so the RTM import (`2025.0.0`) needs the `core` folder of the Vault SDK
+2025 RTM, not of a newer SDK.
 
 An update with `.adix` packages needs no release media:
 
@@ -211,8 +215,9 @@ An update with `.adix` packages needs no release media:
 
 For a release before 2025, `-Media` also accepts a `.zip` file of the installer media, without `-Update`.
 
-The import removes the older folder of the same release, and stops if a newer folder or the same folder exists (use
-`-Force` to replace it). For the downloads and the checks, read
+An update import removes the older update folder of the same release, keeps the `<year>.0.0` folder, and stops if a
+newer update folder exists. An RTM import (only `-Media`) keeps the update folder. Each import stops if the folder of
+its version exists (use `-Force` to replace it). For the downloads and the checks, read
 [Runner process](Autodesk-Installers.md#runner-process).
 
 ### Files from a local installation

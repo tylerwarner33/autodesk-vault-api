@@ -9,10 +9,11 @@ the Release workflow.
 
 - **`Source/Content/` holds Autodesk files**, which the owner keeps in this public repository. Add them only with
 	`Scripts/Import-VaultApi.ps1` (or the `Import` workflow, which runs it), which checks the Autodesk signature. Do
-	not edit them, and do not change their line endings. Add no other Autodesk files, ex. release (RTM) base files or
-	`.msp` patches.
-- **One folder for each release in `Source/Content/`:** the newest update. The import removes the older folder.
-	The folder holds one folder for each framework of `Packages.json` (ex. `2025.4.0/net47/` and `2025.4.0/net8.0/`).
+	not edit them, and do not change their line endings. Add no other Autodesk files, ex. `.msp` patches or installer
+	media.
+- **Two folders for each release in `Source/Content/`:** the RTM (`<year>.0.0`) and the newest update. An update
+	import removes the older update folder, and keeps the RTM folder. Each holds one folder for each framework of
+	`Packages.json` for its version (ex. `2025.4.0/net47/` and `2025.4.0/net8.0/`).
 - **`releases` in `Packages.json` gives the frameworks of each update**, because Autodesk changes them in an update
 	(ex. 2026.4 moved from .NET 8 to .NET 10). Only Vault 2025 has two frameworks. Do not add .NET Framework to 2026
 	or later: Autodesk does not support it for Vault Client extensions.

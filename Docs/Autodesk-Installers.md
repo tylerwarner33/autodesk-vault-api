@@ -59,6 +59,12 @@ The weekly Track Updates workflow reads these pages. Read [Find new updates](Dev
 3. For the release media, open the product, select the arrow next to **Install**, and select **Direct download**.
 4. To get the URL and not the file, use **Copy Download Link**.
 
+Autodesk Account gives only the newest update of each release, and sometimes one update before it. When a newer
+update replaces an update, Autodesk removes the older one, also with the release date filter set to **All**. Import
+and publish each update while Autodesk Account gives it. A version that you do not publish then cannot be added
+later. This is the result for Inventor Professional on 2026-12-04, which gave 6 of the updates of 2024 to 2027
+([Inventor installers](https://github.com/tylerwarner33/autodesk-inventor-api/blob/main/Docs/Autodesk-Installers.md#autodesk-account)).
+
 Autodesk documentation:
 
 - [How to get a direct download link rather than web install file](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-get-a-direct-download-link-rather-than-web-install-file-for-Autodesk-software.html)
@@ -111,10 +117,12 @@ Then it continues at step 5.
 6. **Find the frameworks.** `Packages.json` gives the frameworks of the version. The target framework of the DLLs
 	must be one of them. For a version with two frameworks (2025), `-FrameworkFolder` gives the DLLs of the other one,
 	with the same checks and the same update version. Stop if a framework has no DLLs.
-7. **Add the XML documentation** from `-Documentation` to each framework, or keep the XML files of the folder that
-	the import replaces. Each XML file must document the assembly of its name.
-8. **Write `Source/Content/<version>/<framework>/`** and remove the older folder of that year. If the folder of that version
-	exists, stop, unless the `force` input (`-Force`) is on. The workflow then builds the packages and opens a pull
+7. **Add the XML documentation** from `-Documentation` to each framework, or keep the XML files of the folder of
+	that version, or else of the newest other folder of the release. Each XML file must document the assembly of its
+	name.
+8. **Write `Source/Content/<version>/<framework>/`.** An update import removes the older update folder of that year,
+	and keeps the RTM folder (`<year>.0.0`). If the folder of that version exists, stop, unless the `force` input
+	(`-Force`) is on. The workflow then builds the packages and opens a pull
 	request with the URLs. Publish only after the merge, with the Release workflow.
 
 ## Tests

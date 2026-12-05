@@ -29,7 +29,9 @@ The assemblies are for compile time only. Nothing is copied to your output folde
 </ItemGroup>
 ```
 
-For a project that builds for more than one release, use a property (ex. `Version="$(VaultVersion).*"`).
+A floating version (ex. `2027.*`) gives the newest update. An add-in that must load in each update of a release builds against the RTM version (ex. `Version="2027.0.0"`): an assembly built against a newer update can need API members that an older Vault Client does not have.
+
+For a project that builds for more than one release, use a property (ex. `Version="$(VaultVersion).*"` or `Version="$(VaultVersion).0.0"`).
 With central package management, a floating version also needs `CentralPackageFloatingVersionsEnabled`.
 
 ## Versions
@@ -45,7 +47,7 @@ The version is `<product year>.<update>.<patch>`. All packages of a release have
 | 2026.4 and later | `net10.0` |
 | 2027 | `net10.0` |
 
-Each supported release (the current release and the three before it) follows the newest Autodesk update.
+Each release has two versions: the RTM (`<year>.0.0`) and the newest Autodesk update. Each supported release (the current release and the three before it) follows the newest update.
 The 2020 to 2023 packages get no more updates.
 
 The frameworks are the ones of the Autodesk assemblies:
