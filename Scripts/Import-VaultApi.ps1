@@ -15,11 +15,13 @@
 	  update then needs no release media.
 	- Before 2027, an update .exe holds Windows Installer patches (.msp). Most API files in a patch are binary
 	  deltas (PA19). The script applies them to the RTM files of the release media with ApplyPatchToFileW, in the
-	  sequence of the patches. A patch must target the RTM version or the result of the patch before it.
+	  sequence of the patches. A patch must target the RTM version or the result of the patch before it. The
+	  updates of 2020 and 2021 are WiX Burn bundles, which hold the patch in an attached container.
 
-	The script finds the Vault Client files in the installer by the path of the first package of Packages.json
-	(ex. ...\Explorer\Autodesk.Connectivity.Extensibility.Framework.dll), so it does not need the folder names of the
-	installer. Read Docs/Autodesk-Installers.md for what is known and what is not.
+	The script finds the Vault Client files in the release media by the one folder that holds all package DLLs of
+	Packages.json, and the .msi in the nearest folder above it. So it does not need the folder names of the
+	installer (ex. the administrative image calls the Explorer folder Exp). Read Docs/Autodesk-Installers.md for
+	what is known and what is not.
 
 	The Vault Client has no XML documentation. The Vault SDK has it. Give the folder of the XML files of the same
 	release with -Documentation (ex. the bin\x64 folder of an installed Vault SDK). Without it, the packages have no
@@ -45,8 +47,9 @@
 	necessary with an update that holds the complete files.
 
 .PARAMETER Update
-	A Vault Client update .exe. A path or a URL. An update with Windows Installer patches needs the .7z release
-	media, or -Base.
+	One or more Vault Client update .exe files. A path or a URL. An update with Windows Installer patches needs the
+	release media (.7z or .zip), or -Base. Give more than one update for a hotfix that does not hold the update before
+	it (ex. 2021.4 and 2021.4.1). The import applies the patches of all updates in their sequence.
 
 .PARAMETER Base
 	A folder with the RTM files of the release, in place of -Media. Use it for a release whose media the script
@@ -88,7 +91,7 @@
 param(
 	[string] $Media,
 
-	[string] $Update,
+	[string[]] $Update,
 
 	[string] $Base,
 
@@ -125,11 +128,27 @@ $wantedFiles = @(foreach ($package in $manifest.packages) {
 # The first package finds the Vault Client tree in an installer.
 $anchorFile = $wantedFiles[0]
 
-# The tree of the release media in the work folder: <media>\<MediaRoot>\<InstallRoot>\<folder>\<file>. MediaRoot is the
-# folder of the .msi (ex. x64\VLT), and InstallRoot is the path of the install folder in the administrative image (ex.
-# PF\ADSK\VLT). The script reads them from the release media. An .adix package or -Base uses the default values.
-$script:mediaRoot = 'x64\VAULT'
-$script:installRoot = 'PF'
+# All package DLLs are in one folder of the Vault Client. The release media can give it another name (ex. Exp, the
+# source name of Explorer in the .msi), so the media tree uses the client folder of an image.
+$packageFolders = @($wantedFiles.Folder | Sort-Object -Unique)
+if ($packageFolders.Count -ne 1) {
+	throw "The packages of Packages.json must have one folder, and have $($packageFolders -join ', ')."
+}
+
+# An image is an administrative image in the release media. The tree of the release media in the work folder is
+# <media>\<MediaRoot>\<InstallRoot>\<ClientFolder>\<file>. MediaRoot is the folder of the .msi (ex. x64\CC),
+# InstallRoot is the path of the install folder in the image (ex. PF\ADSK\Vault), and ClientFolder is the folder of the
+# package DLLs in it (ex. Exp). Msi is the archive entry of the .msi. The script reads them from the release media.
+# Most releases have one image. 2024 has two: ClientCore.msi has 8 package DLLs, and VaultPro.msi has the 2 Explorer
+# DLLs. An .adix package or -Base uses the default image, without an .msi.
+function New-MediaImage([string] $MediaRoot, [string] $InstallRoot, [string] $ClientFolder, [string] $Msi) {
+	# A [string] parameter makes $null an empty string. Msi is $null when there is no .msi.
+	[pscustomobject]@{ MediaRoot = $MediaRoot; InstallRoot = $InstallRoot; ClientFolder = $ClientFolder; Msi = $Msi ? $Msi : $null }
+}
+$script:defaultImage = New-MediaImage 'x64\VAULT' 'PF' $anchorFile.Folder $null
+
+# The image of each wanted file, by file name. A file that is not in it is in the default image.
+$script:fileImages = @{}
 
 function Get-SevenZip {
 	$sevenZipCommand = Get-Command 7z -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -334,9 +353,20 @@ function Copy-FrameworkFolder([string] $SourceFolder, [string[]] $Frameworks, [s
 	return $packageFrameworks[0]
 }
 
+function Get-FileImage([pscustomobject] $WantedFile) {
+	$script:fileImages[$WantedFile.Name] ?? $script:defaultImage
+}
+
+# The path of a wanted file under the MediaRoot of its image (ex. PF\ADSK\Vault\Exp\<file>), as the File table of the
+# .msi gives it.
+function Get-InstallPath([pscustomobject] $WantedFile) {
+	$image = Get-FileImage $WantedFile
+	"$($image.InstallRoot)\$($image.ClientFolder)\$($WantedFile.Name)"
+}
+
 # The full path of a wanted file in the release media tree.
 function Get-TreePath([string] $MediaTree, [pscustomobject] $WantedFile) {
-	Join-Path $MediaTree $script:mediaRoot $script:installRoot $WantedFile.Folder $WantedFile.Name
+	Join-Path $MediaTree (Get-FileImage $WantedFile).MediaRoot (Get-InstallPath $WantedFile)
 }
 
 # A file in a patch cabinet is a binary delta (PA19) or a complete file.
@@ -384,18 +414,22 @@ function Get-MsiRows([string] $DatabasePath, [string] $Query) {
 	}
 }
 
+# One row for each target product of the patch. A patch can target more than one product (ex. the client patch of
+# 2022.6 targets the client of each Vault edition), with one sequence for each patch family.
 function Get-PatchInfo([string] $Path) {
 	$installer = New-Object -ComObject WindowsInstaller.Installer
 	$patchXml = [xml] $installer.GetType().InvokeMember('ExtractPatchXMLData', 'InvokeMethod', $null, $installer, @($Path))
-	$targetProduct = $patchXml.MsiPatch.TargetProduct
+	$sequence = @($patchXml.MsiPatch.SequenceData | ForEach-Object { [version] $_.Sequence } | Sort-Object -Descending)[0]
 
-	[pscustomobject]@{
-		Path           = $Path
-		Name           = Split-Path -Leaf $Path
-		ProductCode    = $targetProduct.TargetProductCode.'#text'
-		TargetVersion  = [version] $targetProduct.TargetVersion.'#text'
-		UpdatedVersion = $targetProduct['UpdatedVersion'] ? [version] $targetProduct.UpdatedVersion : $null
-		Sequence       = [version] $patchXml.MsiPatch.SequenceData.Sequence
+	foreach ($targetProduct in $patchXml.MsiPatch.TargetProduct) {
+		[pscustomobject]@{
+			Path           = $Path
+			Name           = Split-Path -Leaf $Path
+			ProductCode    = $targetProduct.TargetProductCode.'#text'
+			TargetVersion  = [version] $targetProduct.TargetVersion.'#text'
+			UpdatedVersion = $targetProduct['UpdatedVersion'] ? [version] $targetProduct.UpdatedVersion : $null
+			Sequence       = $sequence
+		}
 	}
 }
 
@@ -404,19 +438,9 @@ function Test-SameBuild([version] $FirstVersion, [version] $SecondVersion) {
 	$FirstVersion.Major -eq $SecondVersion.Major -and $FirstVersion.Minor -eq $SecondVersion.Minor -and $FirstVersion.Build -eq $SecondVersion.Build
 }
 
-# The single .msi of the release media, in the folder of MediaRoot.
-function Get-MediaMsi([string] $MediaTree) {
-	$msiFiles = @(Get-ChildItem -LiteralPath (Join-Path $MediaTree $script:mediaRoot) -Filter '*.msi' -File -ErrorAction SilentlyContinue)
-	if ($msiFiles.Count -gt 1) {
-		throw "The release media has more than one .msi in $($script:mediaRoot): $($msiFiles.Name -join ', ')."
-	}
-
-	return $msiFiles.Count -eq 1 ? $msiFiles[0].FullName : $null
-}
-
-# The File key of each wanted file. A patch cabinet names its files by these keys. The same file name can occur in
-# more than one folder, so the key comes from the folder of the File, Component, and Directory tables.
-function Get-FileKeys([string] $MsiPath) {
+# The File key of each wanted file of an image. A patch cabinet names its files by these keys. The same file name can
+# occur in more than one folder, so the key comes from the folder of the File, Component, and Directory tables.
+function Get-FileKeys([string] $MsiPath, [pscustomobject[]] $ImageFiles) {
 	$directories = @{}
 	foreach ($directoryRow in Get-MsiRows $MsiPath 'SELECT `Directory`,`Directory_Parent`,`DefaultDir` FROM `Directory`') {
 		# DefaultDir is "[short|]long", or "target:source". The administrative image uses the source name.
@@ -455,14 +479,23 @@ function Get-FileKeys([string] $MsiPath) {
 	}
 
 	$wantedFileKeys = @{}
-	foreach ($wantedFile in $wantedFiles) {
-		$filePath = "$($script:installRoot)\$($wantedFile.Folder)\$($wantedFile.Name)"
+	foreach ($wantedFile in $ImageFiles) {
+		$filePath = Get-InstallPath $wantedFile
 		if ($fileKeysByPath.ContainsKey($filePath)) {
 			$wantedFileKeys[$filePath] = $fileKeysByPath[$filePath]
 		}
 	}
 
 	return $wantedFileKeys
+}
+
+# An archive with the complete files in .adix packages (2027 and later). Older archives can also hold an .adix of
+# another component (ex. x64\dwgviewr\dwgviewr.adix in the 2024.5.2 update), so an archive with Windows Installer
+# packages or patches is not one.
+function Test-AdixArchive([string] $ArchivePath) {
+	$archiveEntries = @(Get-ArchiveEntry $ArchivePath)
+	@($archiveEntries | Where-Object { $_ -match '\.adix$' }).Count -gt 0 -and
+		@($archiveEntries | Where-Object { $_ -match '\.(msi|msp)$' }).Count -eq 0
 }
 
 function Get-AdixEntry([string] $ArchivePath) {
@@ -521,71 +554,92 @@ function Expand-AdixPackage([string] $ArchivePath, [string] $OutputFolder, [stri
 	throw "No .adix package of '$(Split-Path -Leaf $ArchivePath)' holds $anchorPath. Packages: $($adixEntries -join ', ')."
 }
 
-# Finds MediaRoot and InstallRoot from the path of the first package file in the archive listing (ex.
-# x64\VLT\PF\ADSK\VLT\Explorer\Autodesk.Connectivity.Extensibility.Framework.dll gives x64\VLT and PF\ADSK\VLT).
+# Finds the image of each wanted file in the archive listing, and returns the .msi entries. The client folder is the
+# one folder that holds all package DLLs. If no folder holds all of them (2024), it is the set of folders with the same
+# name that together hold each package DLL one time. The CAD and Office add-ins in the media hold only some of them,
+# and often the same ones. MediaRoot is the nearest folder above a client folder with one .msi. Ex.
+# x64\CC\PF\ADSK\Vault\Exp\<file> and x64\CC\ClientCore.msi give x64\CC, PF\ADSK\Vault, and Exp. The image uses the
+# source names of the .msi (ex. Exp for Explorer), so the script does not use the folder of Packages.json here.
 function Find-MediaTree([string[]] $ArchiveEntries) {
-	$anchorSuffix = "\$($anchorFile.Folder)\$($anchorFile.Name)"
-	$anchorEntries = @($ArchiveEntries | Where-Object { $_.EndsWith($anchorSuffix, [StringComparison]::OrdinalIgnoreCase) })
-	if ($anchorEntries.Count -ne 1) {
-		throw "The release media must hold one '*$anchorSuffix', and holds $($anchorEntries.Count): $($anchorEntries -join ', ')."
+	$wantedNames = @($wantedFiles.Name)
+	# A PowerShell hashtable ignores the case of its keys, as Windows does.
+	$namesByLeaf = @{}
+	foreach ($wantedName in $wantedNames) {
+		$namesByLeaf[$wantedName] = $wantedName
 	}
 
-	$treeParts = $anchorEntries[0].Substring(0, $anchorEntries[0].Length - $anchorSuffix.Length).Split('\')
-	if ($treeParts.Count -lt 3) {
-		throw "'$($anchorEntries[0])' is not in an administrative image (<platform>\<package>\<install folder>\...)."
+	$filesByFolder = @{}
+	foreach ($archiveEntry in $ArchiveEntries) {
+		$matchingName = $namesByLeaf[(Split-Path -Leaf $archiveEntry)]
+		if ($matchingName) {
+			$entryFolder = Split-Path $archiveEntry
+			$filesByFolder[$entryFolder] = @($filesByFolder[$entryFolder] | Where-Object { $_ }) + $matchingName
+		}
 	}
 
-	$script:mediaRoot = $treeParts[0..1] -join '\'
-	$script:installRoot = $treeParts[2..($treeParts.Count - 1)] -join '\'
-	Write-Host "The Vault Client files are in $($script:mediaRoot)\$($script:installRoot)."
+	$fullFolders = @($filesByFolder.Keys | Where-Object { $filesByFolder[$_].Count -eq $wantedNames.Count })
+	if ($fullFolders.Count -gt 1) {
+		throw "The release media has more than one folder with all package DLLs: $($fullFolders -join ', ')."
+	}
+
+	$clientFolders = $fullFolders
+	if ($fullFolders.Count -eq 0) {
+		$folderSets = @($filesByFolder.Keys | Group-Object { Split-Path -Leaf $_ } | Where-Object {
+				$setNames = @($_.Group | ForEach-Object { $filesByFolder[$_] })
+				$setNames.Count -eq $wantedNames.Count -and @($setNames | Sort-Object -Unique).Count -eq $wantedNames.Count
+			})
+		if ($folderSets.Count -ne 1) {
+			throw "The release media must hold one folder, or one set of folders with the same name, with each package DLL one time. It holds $($folderSets.Count) sets: $(($folderSets | ForEach-Object { $_.Group -join ' + ' }) -join '; ')."
+		}
+		$clientFolders = @($folderSets[0].Group | Sort-Object)
+	}
+
+	$msiEntries = @(foreach ($clientFolder in $clientFolders) {
+			$folderParts = $clientFolder.Split('\')
+			$image = $null
+			for ($rootLength = $folderParts.Count - 2; $rootLength -ge 1 -and -not $image; $rootLength--) {
+				$rootFolder = $folderParts[0..($rootLength - 1)] -join '\'
+				$rootMsiEntries = @($ArchiveEntries | Where-Object { $_ -match '\.msi$' -and (Split-Path $_) -eq $rootFolder })
+				if ($rootMsiEntries.Count -gt 1) {
+					throw "The release media has more than one .msi in $($rootFolder): $($rootMsiEntries -join ', ')."
+				}
+				if ($rootMsiEntries.Count -eq 1) {
+					$image = New-MediaImage $rootFolder ($folderParts[$rootLength..($folderParts.Count - 2)] -join '\') $folderParts[-1] $rootMsiEntries[0]
+				}
+			}
+			if (-not $image) {
+				throw "No folder above '$clientFolder' holds an .msi, so it is not in an administrative image."
+			}
+
+			foreach ($fileName in $filesByFolder[$clientFolder]) {
+				$script:fileImages[$fileName] = $image
+			}
+			Write-Host "$($filesByFolder[$clientFolder].Count) package DLLs are in $clientFolder, with $($image.Msi)."
+			$image.Msi
+		})
+
+	return $msiEntries
 }
 
-# Extracts the wanted files of the release media to the release media tree, and the .msi from a .7z.
+# Extracts the wanted files and the .msi of the release media to the release media tree.
 function Expand-Media([string] $MediaPath, [string] $OutputFolder, [string] $WorkPath) {
 	$extension = [System.IO.Path]::GetExtension($MediaPath)
 
-	if ($extension -eq '.7z' -and (Get-AdixEntry $MediaPath).Count -gt 0) {
+	if ($extension -eq '.7z' -and (Test-AdixArchive $MediaPath)) {
 		Expand-AdixPackage $MediaPath $OutputFolder $WorkPath
 		return
 	}
 
-	if ($extension -eq '.7z') {
-		$archiveEntries = @(Get-ArchiveEntry $MediaPath)
-		Find-MediaTree $archiveEntries
-		$msiEntries = @($archiveEntries | Where-Object { $_ -match "^$([regex]::Escape($script:mediaRoot))\\[^\\]+\.msi$" })
-		$fileEntries = @($wantedFiles | ForEach-Object { "$($script:mediaRoot)\$($script:installRoot)\$($_.Folder)\$($_.Name)" })
-		$null = Invoke-SevenZip (@('x', $MediaPath, "-o$OutputFolder", '-y') + $msiEntries + $fileEntries)
-		return
-	}
-
-	if ($extension -ne '.zip') {
+	if ($extension -notin '.7z', '.zip') {
 		throw "'$MediaPath' is not a .7z or .zip release media."
 	}
 
-	$zipArchive = [System.IO.Compression.ZipFile]::OpenRead($MediaPath)
-	try {
-		$zipEntryNames = @($zipArchive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') })
-		$anchorSuffix = "\$($anchorFile.Folder)\$($anchorFile.Name)"
-		$anchorEntry = @($zipEntryNames | Where-Object { $_.EndsWith($anchorSuffix, [StringComparison]::OrdinalIgnoreCase) })
-		if ($anchorEntry.Count -ne 1) {
-			throw "'$MediaPath' must hold one '*$anchorSuffix', and holds $($anchorEntry.Count)."
-		}
-		$treePrefix = $anchorEntry[0].Substring(0, $anchorEntry[0].Length - $anchorSuffix.Length)
-
-		foreach ($wantedFile in $wantedFiles) {
-			$entryName = "$treePrefix\$($wantedFile.Folder)\$($wantedFile.Name)"
-			$matchingEntry = $zipArchive.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $entryName } | Select-Object -First 1
-			if ($matchingEntry) {
-				# The destination name comes from Packages.json, never from the zip entry.
-				$targetPath = Get-TreePath $OutputFolder $wantedFile
-				$null = New-Item -ItemType Directory -Force (Split-Path $targetPath)
-				[System.IO.Compression.ZipFileExtensions]::ExtractToFile($matchingEntry, $targetPath)
-			}
-		}
-	}
-	finally {
-		$zipArchive.Dispose()
-	}
+	# A .7z and a .zip (the installer media of 2020 to 2024) hold the same administrative image. The .zip can have a
+	# top folder (ex. Vault_Professional_Client_2020\x64\VP\...), which becomes part of MediaRoot.
+	$archiveEntries = @(Get-ArchiveEntry $MediaPath)
+	$msiEntries = @(Find-MediaTree $archiveEntries)
+	$fileEntries = @($wantedFiles | ForEach-Object { "$((Get-FileImage $_).MediaRoot)\$(Get-InstallPath $_)" })
+	$null = Invoke-SevenZip (@('x', $MediaPath, "-o$OutputFolder", '-y') + $msiEntries + $fileEntries)
 }
 
 # Replaces a file with the result of the patch. The candidates are the cabinet files for it: a delta (PA19) applies only
@@ -618,116 +672,192 @@ function Update-PatchedFile([string[]] $CandidateFiles, [string] $TargetFile, [s
 	Copy-Item -LiteralPath $completeFiles[0] -Destination $TargetFile -Force
 }
 
-# Applies the patches of an update .exe to the RTM files in the release media tree. With the .msi of the release
-# media, its tables map the cabinet keys to folders. Without it (the RTM files of -Base), the keys are matched by file
-# name (ex. _Autodesk.Connectivity.WebServices.dll_<GUID>).
-function Install-UpdatePatch([string] $UpdatePath, [string] $MediaTree, [string] $WorkPath) {
-	Assert-AutodeskSignature $UpdatePath
+# Extracts the patches of a WiX Burn bundle (the updates of 2020 and 2021) and returns their paths. 7-Zip sees only the
+# cabinet of the setup program, which holds the Burn manifest as entry 0. The manifest names each patch payload (ex.
+# a0 is "Autodesk Vault 2020.3.8 Update (Client).msp") and the attached container that holds it. The container is a
+# cabinet at the end of the .exe, which 7-Zip finds with the -t# (embedded archives) type. Returns nothing for an
+# update that is not a Burn bundle.
+function Expand-BurnPatch([string] $UpdatePath, [string] $PatchFolder, [string] $WorkPath) {
+	$burnFolder = Join-Path $WorkPath 'burn'
+	if ('0' -notin @(Get-ArchiveEntry $UpdatePath)) {
+		return
+	}
+	$null = Invoke-SevenZip @('e', $UpdatePath, "-o$burnFolder", '-y', '0')
 
-	$msiPath = Get-MediaMsi $MediaTree
-	$hasMsi = [bool] $msiPath
-
-	# Ex. x64\VLT\Vault.2026.2.msp. With the .msi, only the patches in its folder. The language pack patches are in
-	# other folders.
-	$patchPattern = $hasMsi ? "^$([regex]::Escape($script:mediaRoot))\\[^\\]+\.[\d.]+\.msp$" : '^x64\\[^\\]+\\[^\\]+\.[\d.]+\.msp$'
-	$patchNames = @(Get-ArchiveEntry $UpdatePath | Where-Object { $_ -match $patchPattern })
-	if ($patchNames.Count -eq 0) {
-		throw "'$(Split-Path -Leaf $UpdatePath)' holds no patch that matches '$patchPattern'."
+	$burnManifest = ([xml] (Get-Content -LiteralPath (Join-Path $burnFolder '0') -Raw)).BurnManifest
+	if (-not $burnManifest) {
+		return
 	}
 
-	$patchFolder = Join-Path $WorkPath 'patches'
-	$null = Invoke-SevenZip (@('e', $UpdatePath, "-o$patchFolder", '-y') + $patchNames)
+	$patchPayloads = @($burnManifest.Payload | Where-Object { $_.Packaging -eq 'embedded' -and $_.FilePath -match '\.msp$' })
+	if ($patchPayloads.Count -eq 0) {
+		return
+	}
 
-	$patches = @(foreach ($patchName in $patchNames) {
-			Get-PatchInfo (Join-Path $patchFolder (Split-Path -Leaf $patchName))
+	# The pieces of the .exe: the setup program, its cabinet, and each attached container. A container has the size
+	# that the manifest gives.
+	$containerFolder = Join-Path $burnFolder 'containers'
+	$null = Invoke-SevenZip @('e', '-t#', $UpdatePath, "-o$containerFolder", '-y', '*.cab')
+	$null = New-Item -ItemType Directory -Force $PatchFolder
+
+	foreach ($patchPayload in $patchPayloads) {
+		$container = @($burnManifest.Container | Where-Object Id -EQ $patchPayload.Container)
+		$containerFiles = @(Get-ChildItem -LiteralPath $containerFolder -Filter '*.cab' -File | Where-Object Length -EQ ([long] $container[0].FileSize))
+		if ($container.Count -ne 1 -or $containerFiles.Count -ne 1) {
+			throw "$(Split-Path -Leaf $UpdatePath) has no single container '$($patchPayload.Container)' of $($container[0].FileSize) bytes for $($patchPayload.FilePath)."
+		}
+
+		$null = Invoke-SevenZip @('e', $containerFiles[0].FullName, "-o$burnFolder", '-y', $patchPayload.SourcePath)
+		# The patch name comes from the manifest. Only its leaf is used.
+		$patchPath = Join-Path $PatchFolder (Split-Path -Leaf $patchPayload.FilePath)
+		Move-Item -LiteralPath (Join-Path $burnFolder $patchPayload.SourcePath) -Destination $patchPath
+
+		# The manifest is in the signed .exe, and gives the SHA-1 hash of each payload.
+		$patchHash = (Get-FileHash -LiteralPath $patchPath -Algorithm SHA1).Hash
+		if ($patchHash -ne $patchPayload.Hash) {
+			throw "$($patchPayload.FilePath) has the hash $patchHash. The Burn manifest gives $($patchPayload.Hash)."
+		}
+		$patchPath
+	}
+}
+
+# Extracts the patches of each update .exe, and returns their paths. Ex. x64\Client\VaultClient.2024.5.msp. With an
+# .msi, each patch: the product code of the .msi selects them, and the language pack patches are for other products.
+# Without it, only the patches outside the language folders.
+function Expand-UpdatePatch([string[]] $UpdatePaths, [bool] $HasMsi, [string] $WorkPath) {
+	$patchPattern = $HasMsi ? '\.msp$' : '^x64\\[^\\]+\\[^\\]+\.[\d.]+\.msp$'
+
+	for ($updateIndex = 0; $updateIndex -lt $UpdatePaths.Count; $updateIndex++) {
+		$updatePath = $UpdatePaths[$updateIndex]
+		Assert-AutodeskSignature $updatePath
+
+		# Each update has its own folders, so patches with the same name do not replace each other.
+		$updateWorkPath = Join-Path $WorkPath "update-$updateIndex"
+		$patchFolder = Join-Path $updateWorkPath 'patches'
+		$patchNames = @(Get-ArchiveEntry $updatePath | Where-Object { $_ -match $patchPattern })
+		if ($patchNames.Count -gt 0) {
+			$null = Invoke-SevenZip (@('e', $updatePath, "-o$patchFolder", '-y') + $patchNames)
+			$patchPaths = @($patchNames | ForEach-Object { Join-Path $patchFolder (Split-Path -Leaf $_) })
+		}
+		else {
+			$patchPaths = @(Expand-BurnPatch $updatePath $patchFolder $updateWorkPath)
+		}
+		if ($patchPaths.Count -eq 0) {
+			throw "'$(Split-Path -Leaf $updatePath)' holds no patch that matches '$patchPattern', and is not a Burn bundle with a patch."
+		}
+
+		$patchPaths
+	}
+}
+
+# Applies the patches of the updates to the RTM files of each image in the release media tree, in the sequence of the
+# patches. With the .msi of the image, its tables map the cabinet keys to folders. Without it (the RTM files of -Base),
+# the keys are matched by file name (ex. _Autodesk.Connectivity.WebServices.dll_<GUID>).
+function Install-UpdatePatch([string[]] $UpdatePaths, [string] $MediaTree, [string] $WorkPath) {
+	$imageGroups = @($wantedFiles | Where-Object { Test-Path -LiteralPath (Get-TreePath $MediaTree $_) } |
+			Group-Object { $image = Get-FileImage $_; "$($image.MediaRoot)|$($image.Msi)" })
+	$hasMsi = [bool] (Get-FileImage $imageGroups[0].Group[0]).Msi
+
+	$patchPaths = @(Expand-UpdatePatch $UpdatePaths $hasMsi $WorkPath)
+	$allPatches = @(foreach ($patchPath in $patchPaths) {
+			Get-PatchInfo $patchPath
 		})
+	$updateNames = ($UpdatePaths | ForEach-Object { Split-Path -Leaf $_ }) -join ', '
+	$appliedPatches = [System.Collections.Generic.List[string]]::new()
 
-	$productProperties = @{}
-	if ($hasMsi) {
-		foreach ($propertyRow in Get-MsiRows $msiPath "SELECT ``Property``,``Value`` FROM ``Property`` WHERE ``Property``='ProductCode' OR ``Property``='ProductVersion'") {
-			$productProperties[$propertyRow[0]] = $propertyRow[1]
-		}
-		$patches = @($patches | Where-Object ProductCode -eq $productProperties.ProductCode)
-		if ($patches.Count -eq 0) {
-			throw "No patch of $(Split-Path -Leaf $UpdatePath) is for product $($productProperties.ProductCode) of the release media."
-		}
-	}
+	for ($imageIndex = 0; $imageIndex -lt $imageGroups.Count; $imageIndex++) {
+		$imageFiles = @($imageGroups[$imageIndex].Group)
+		$image = Get-FileImage $imageFiles[0]
+		$msiPath = $image.Msi ? (Join-Path $MediaTree $image.Msi) : $null
+		$patches = $allPatches
 
-	$productCodes = @($patches.ProductCode | Sort-Object -Unique)
-	if ($productCodes.Count -ne 1) {
-		throw "The patches of $(Split-Path -Leaf $UpdatePath) are for more than one product: $($productCodes -join ', '). Give the release media, so the import can select the product."
-	}
-
-	$wantedPaths = @($wantedFiles | ForEach-Object { "$($script:installRoot)\$($_.Folder)\$($_.Name)" } | Where-Object {
-			Test-Path -LiteralPath (Join-Path $MediaTree $script:mediaRoot $_)
-		})
-
-	$fileKeys = $null
-	if ($hasMsi) {
-		$fileKeys = Get-FileKeys $msiPath
-
-		# A wanted file without a key would keep its RTM bytes and get the version of the update.
-		$filesWithoutKey = @($wantedPaths | Where-Object { -not $fileKeys.ContainsKey($_) })
-		if ($filesWithoutKey.Count -gt 0) {
-			throw "$(Split-Path -Leaf $msiPath) has no File key for $($filesWithoutKey -join ', ')."
-		}
-	}
-
-	# All Vault Client DLLs of a release have the same version. Without the .msi, the RTM version is the version of the
-	# first package DLL in -Base. The first patch must target it.
-	$anchorPath = "$($script:installRoot)\$($anchorFile.Folder)\$($anchorFile.Name)"
-	$currentVersion = $hasMsi ? [version] $productProperties.ProductVersion : (Get-FileVersion (Join-Path $MediaTree $script:mediaRoot $anchorPath))
-	$wantedNames = @($wantedPaths | ForEach-Object { Split-Path -Leaf $_ })
-	$appliedPatches = @()
-
-	foreach ($patch in $patches | Sort-Object Sequence) {
-		if (-not (Test-SameBuild $patch.TargetVersion $currentVersion)) {
-			throw "$($patch.Name) targets $($patch.TargetVersion). The files are $currentVersion."
-		}
-
-		Write-Host "Apply $($patch.Name) ($($patch.TargetVersion) to $($patch.UpdatedVersion ?? $patch.TargetVersion))"
-
-		$cabinetFolder = Join-Path $WorkPath "cabinet-$($patch.Sequence)"
-		$cabinets = @(Get-ArchiveEntry $patch.Path | Where-Object { $_ -match '^PCW_CAB_[^\\]+$' })
-		foreach ($cabinet in $cabinets) {
-			$null = Invoke-SevenZip @('e', $patch.Path, "-o$cabinetFolder", '-y', $cabinet)
-			$cabinetPath = Join-Path $cabinetFolder $cabinet
-			$entryNames = $hasMsi ? @($fileKeys.Values) : @(Get-ArchiveEntry $cabinetPath | Where-Object {
-					$_ -match '^_(.+)_[0-9A-F]{8}(_[0-9A-F]{4}){3}_[0-9A-F]{12}$' -and $Matches[1] -in $wantedNames
-				})
-			if ($entryNames.Count -gt 0) {
-				$null = Invoke-SevenZip (@('e', $cabinetPath, "-o$cabinetFolder", '-y') + $entryNames)
+		$productProperties = @{}
+		if ($msiPath) {
+			foreach ($propertyRow in Get-MsiRows $msiPath "SELECT ``Property``,``Value`` FROM ``Property`` WHERE ``Property``='ProductCode' OR ``Property``='ProductVersion'") {
+				$productProperties[$propertyRow[0]] = $propertyRow[1]
+			}
+			$patches = @($patches | Where-Object ProductCode -EQ $productProperties.ProductCode)
+			if ($patches.Count -eq 0) {
+				throw "No patch of $updateNames is for product $($productProperties.ProductCode) of $($image.Msi)."
 			}
 		}
 
-		foreach ($filePath in $wantedPaths) {
-			if ($hasMsi) {
-				$candidateFiles = @(Join-Path $cabinetFolder $fileKeys[$filePath] | Where-Object { Test-Path -LiteralPath $_ })
-			}
-			else {
-				$keyPattern = '^_' + [regex]::Escape((Split-Path -Leaf $filePath)) + '_[0-9A-F]{8}(_[0-9A-F]{4}){3}_[0-9A-F]{12}$'
-				$candidateFiles = @(Get-ChildItem -LiteralPath $cabinetFolder -File -ErrorAction SilentlyContinue |
-						Where-Object Name -Match $keyPattern |
-						ForEach-Object FullName)
-			}
-
-			Update-PatchedFile $candidateFiles (Join-Path $MediaTree $script:mediaRoot $filePath) $filePath $patch.Name
+		$productCodes = @($patches.ProductCode | Sort-Object -Unique)
+		if ($productCodes.Count -ne 1) {
+			throw "The patches of $updateNames are for more than one product: $($productCodes -join ', '). Give the release media, so the import can select the product."
 		}
 
-		if ($patch.UpdatedVersion) {
-			$currentVersion = $patch.UpdatedVersion
+		$wantedPaths = @($imageFiles | ForEach-Object { Get-InstallPath $_ })
+		$fileKeys = $null
+		if ($msiPath) {
+			$fileKeys = Get-FileKeys $msiPath $imageFiles
+
+			# A wanted file without a key would keep its RTM bytes and get the version of the update.
+			$filesWithoutKey = @($wantedPaths | Where-Object { -not $fileKeys.ContainsKey($_) })
+			if ($filesWithoutKey.Count -gt 0) {
+				throw "$(Split-Path -Leaf $msiPath) has no File key for $($filesWithoutKey -join ', ')."
+			}
 		}
-		$appliedPatches += $patch.Name
+
+		# All Vault Client DLLs of a release have the same version. Without the .msi, the RTM version is the version of
+		# the first package DLL in -Base. The first patch must target it.
+		$firstFilePath = Join-Path $MediaTree $image.MediaRoot $wantedPaths[0]
+		$currentVersion = $msiPath ? [version] $productProperties.ProductVersion : (Get-FileVersion $firstFilePath)
+		$wantedNames = @($imageFiles.Name)
+
+		$sortedPatches = @($patches | Sort-Object Sequence)
+		for ($patchIndex = 0; $patchIndex -lt $sortedPatches.Count; $patchIndex++) {
+			$patch = $sortedPatches[$patchIndex]
+			if (-not (Test-SameBuild $patch.TargetVersion $currentVersion)) {
+				throw "$($patch.Name) targets $($patch.TargetVersion). The files of $($image.Msi ?? 'the base') are $currentVersion."
+			}
+
+			Write-Host "Apply $($patch.Name) to $($image.Msi ?? 'the base') ($($patch.TargetVersion) to $($patch.UpdatedVersion ?? $patch.TargetVersion))"
+
+			$cabinetFolder = Join-Path $WorkPath "cabinet-$imageIndex-$patchIndex"
+			$cabinets = @(Get-ArchiveEntry $patch.Path | Where-Object { $_ -match '^PCW_CAB_[^\\]+$' })
+			foreach ($cabinet in $cabinets) {
+				$null = Invoke-SevenZip @('e', $patch.Path, "-o$cabinetFolder", '-y', $cabinet)
+				$cabinetPath = Join-Path $cabinetFolder $cabinet
+				$entryNames = $msiPath ? @($fileKeys.Values) : @(Get-ArchiveEntry $cabinetPath | Where-Object {
+						$_ -match '^_(.+)_[0-9A-F]{8}(_[0-9A-F]{4}){3}_[0-9A-F]{12}$' -and $Matches[1] -in $wantedNames
+					})
+				if ($entryNames.Count -gt 0) {
+					$null = Invoke-SevenZip (@('e', $cabinetPath, "-o$cabinetFolder", '-y') + $entryNames)
+				}
+			}
+
+			foreach ($filePath in $wantedPaths) {
+				if ($msiPath) {
+					$candidateFiles = @(Join-Path $cabinetFolder $fileKeys[$filePath] | Where-Object { Test-Path -LiteralPath $_ })
+				}
+				else {
+					$keyPattern = '^_' + [regex]::Escape((Split-Path -Leaf $filePath)) + '_[0-9A-F]{8}(_[0-9A-F]{4}){3}_[0-9A-F]{12}$'
+					$candidateFiles = @(Get-ChildItem -LiteralPath $cabinetFolder -File -ErrorAction SilentlyContinue |
+							Where-Object Name -Match $keyPattern |
+							ForEach-Object FullName)
+				}
+
+				Update-PatchedFile $candidateFiles (Join-Path $MediaTree $image.MediaRoot $filePath) $filePath $patch.Name
+			}
+
+			if ($patch.UpdatedVersion) {
+				$currentVersion = $patch.UpdatedVersion
+			}
+			if (-not $appliedPatches.Contains($patch.Name)) {
+				$appliedPatches.Add($patch.Name)
+			}
+		}
+
+		# An update changes the version of the DLLs. If the first DLL of the image does not have the update (minor)
+		# version of the last patch, the patch can have it under a File key that the release media does not have.
+		$firstFileVersion = Get-FileVersion $firstFilePath
+		if ($firstFileVersion.Major -ne $currentVersion.Major -or $firstFileVersion.Minor -ne $currentVersion.Minor) {
+			throw "The patches update $($image.Msi ?? 'the base') to $currentVersion, but $($imageFiles[0].Name) is $firstFileVersion."
+		}
 	}
 
-	# An update changes the version of the DLLs. If the first package DLL does not have the update (minor) version of
-	# the last patch, the patch can have it under a File key that the release media does not have.
-	$anchorVersion = Get-FileVersion (Join-Path $MediaTree $script:mediaRoot $anchorPath)
-	if ($anchorVersion.Major -ne $currentVersion.Major -or $anchorVersion.Minor -ne $currentVersion.Minor) {
-		throw "The patches update Vault to $currentVersion, but $($anchorFile.Name) is $anchorVersion."
-	}
-
-	return $appliedPatches
+	return $appliedPatches.ToArray()
 }
 
 # Copies the XML documentation of the Vault SDK into the staging folder, with the names of Packages.json.
@@ -791,11 +921,8 @@ if ($Media) {
 	if ($mediaExtension -notin '.7z', '.zip') {
 		throw "'$Media' is not a .7z or .zip release media."
 	}
-	if ($Update -and $mediaExtension -ne '.7z') {
-		throw 'An update needs a .7z release media, which holds the .msi.'
-	}
 }
-foreach ($sourceValue in @($Media, $Update) | Where-Object { $_ -and (Test-Url $_) }) {
+foreach ($sourceValue in @($Media) + @($Update) | Where-Object { $_ -and (Test-Url $_) }) {
 	Assert-AutodeskUri ([uri] $sourceValue)
 }
 
@@ -813,9 +940,14 @@ $null = New-Item -ItemType Directory -Path $workPath
 try {
 	$mediaTree = Join-Path $workPath 'media'
 	$appliedPatches = @()
-	$updatePath = $Update ? (Get-SourceFile $Update $workPath) : $null
+	$updatePaths = @($Update | Where-Object { $_ } | ForEach-Object { Get-SourceFile $_ $workPath })
+	$adixUpdates = @($updatePaths | Where-Object { Test-AdixArchive $_ })
+	if ($adixUpdates.Count -gt 0 -and $updatePaths.Count -gt 1) {
+		throw "$(Split-Path -Leaf $adixUpdates[0]) holds the complete files. Give only that update."
+	}
+	$updatePath = $adixUpdates.Count -gt 0 ? $adixUpdates[0] : $null
 
-	if ($updatePath -and (Get-AdixEntry $updatePath).Count -gt 0) {
+	if ($updatePath) {
 		# An update with .adix packages holds the complete files, so the release media is not necessary.
 		if ($Media -or $Base) {
 			Write-Host "$(Split-Path -Leaf $updatePath) holds the complete files. The import does not use $($Media ? '-Media' : '-Base')."
@@ -839,7 +971,7 @@ try {
 			$releaseFilesSource = 'Base'
 		}
 		elseif (-not $Media) {
-			throw "$(Split-Path -Leaf $updatePath) holds Windows Installer patches, which need the release media (-Media) or the RTM files (-Base)."
+			throw "$(Split-Path -Leaf $updatePaths[0]) holds Windows Installer patches, which need the release media (-Media) or the RTM files (-Base)."
 		}
 		else {
 			$mediaPath = Get-SourceFile $Media $workPath
@@ -847,8 +979,8 @@ try {
 			$releaseFilesSource = 'Media'
 		}
 
-		if ($updatePath) {
-			$appliedPatches = Install-UpdatePatch $updatePath $mediaTree $workPath
+		if ($updatePaths.Count -gt 0) {
+			$appliedPatches = @(Install-UpdatePatch $updatePaths $mediaTree $workPath)
 		}
 	}
 

@@ -146,7 +146,7 @@ Select **Actions**, **Import**, and **Run workflow**, and give the URLs of the r
 
 | Input | Value |
 | --- | --- |
-| media | The `.7z` of the direct download of the Vault Client. Not necessary with an update that holds `.adix` packages. |
+| media | The `.7z` of the direct download of the Vault Client, or the `.zip` of the installer media before 2025. Not necessary with an update that holds `.adix` packages. |
 | update | The Vault Client update `.exe`. Leave it empty to import the release (RTM) files. |
 | base | In place of media: a folder with the RTM files, for a release media that the import cannot read. |
 | force | Replaces the folder of this version if it exists. |
@@ -213,7 +213,23 @@ An update with `.adix` packages needs no release media:
 ./Scripts/Import-VaultApi.ps1 -Update '<update .exe URL or path>'
 ```
 
-For a release before 2025, `-Media` also accepts a `.zip` file of the installer media, without `-Update`.
+For a release before 2025, `-Media` also accepts the `.zip` file of the installer media of the Vault Client (ex.
+`Vault_Professional_Client_2022.zip`), also with `-Update`. Give the Vault Client update `.exe` from the update
+`.zip` (ex. `Autodesk_VaultClient_2022.6_Update.exe`), not the `.zip`. For a hotfix, give the version (ex.
+`-Version 2023.6.2`):
+
+```powershell
+./Scripts/Import-VaultApi.ps1 -Media "$env:USERPROFILE\Downloads\Vault_Professional_Client_2023_RTM.zip" -Update '<folder>\Autodesk_VaultClient_2023.6.2_Update.exe' -Version 2023.6.2
+```
+
+A hotfix update can need the update before it (ex. 2021.4.1 needs 2021.4). Give both updates. The import applies
+their patches in sequence:
+
+```powershell
+./Scripts/Import-VaultApi.ps1 -Media "$env:USERPROFILE\Downloads\Vault_Professional_Client_2021.zip" -Update '<folder>\Autodesk_VaultClient_2021.4_Update.exe', '<folder>\Autodesk_Vault_2021.4.1_Update_(Client).exe' -Version 2021.4.1
+```
+
+Read [Tests](Autodesk-Installers.md#tests) for the updates of 2020 to 2024.
 
 An update import removes the older update folder of the same release, keeps the `<year>.0.0` folder, and stops if a
 newer update folder exists. An RTM import (only `-Media`) keeps the update folder. Each import stops if the folder of
@@ -222,7 +238,7 @@ its version exists (use `-Force` to replace it). For the downloads and the check
 
 ### Files from a local installation
 
-The files of 2020 to 2023 can come from installer media and local installations, as the Inventor packages did. Put
+The import reads the installer media of 2020 to 2023. The files can also come from a local installation. Put
 the DLLs of the `Explorer` folder and the XML files of the SDK `bin\x64` folder in
 `Source/Content/<version>/<framework>/` (ex. `Source/Content/2023.0.0/net47/`), with the names of `Packages.json` (the
 XML extension in lowercase). Check the Autodesk signature of each DLL first:

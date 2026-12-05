@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       media:
-        description: 'Release media URL (the .7z of the direct download). Not necessary with an update that holds .adix packages.'
+        description: 'Release media URL (the .7z of the direct download, or the .zip of the installer media before 2025). Not necessary with an update that holds .adix packages.'
         type: string
         required: false
       update:

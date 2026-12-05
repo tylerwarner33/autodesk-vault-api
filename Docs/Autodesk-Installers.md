@@ -7,8 +7,23 @@ the API files from them. Read [Development](Development.md) for the steps to add
 
 The import uses the same design as the
 [Inventor import](https://github.com/tylerwarner33/autodesk-inventor-api/blob/main/Docs/Autodesk-Installers.md). It
-assumes that the Vault Client installers have the same formats as the Inventor installers. No Vault installer has been
-examined yet. Replace this section with the results when you examine the first installers.
+assumed that the Vault Client installers have the same formats as the Inventor installers. The installers of 2020 to
+2024 were examined on 2026-12-05 (read [Tests](#tests)). The installers of 2025 to 2027 are not examined yet.
+
+| Item | Examined (installer media and updates, 2020 to 2024) |
+| --- | --- |
+| Release (RTM) media | A `.zip` of the installer media (ex. `Vault_Professional_Client_2022.zip`). The 2020 and 2021 files have a top folder with the name of the `.zip`. |
+| Administrative image | The `.msi` of the Vault Client is `x64\VP\VaultPro.msi` (2020) or `x64\CC\ClientCore.msi` (2021 to 2023). The API DLLs are in `PF\ADSK\VP\Exp\` (2020) or `PF\ADSK\Vault\Exp\` (2021 to 2023) below it. `Exp` is the source name of the `Explorer` folder in the `Directory` table. |
+| Two images (2024) | In 2024, `x64\CC\ClientCore.msi` has 8 API DLLs in `PF\ADSK\Vault\Exp\`, and `x64\VP\VaultPro.msi` has `Autodesk.Connectivity.Explorer.Extensibility.dll` and `Autodesk.Connectivity.Explorer.ExtensibilityTools.dll` in `PF\ADSK\VP\Exp\`. Both install to the same `Explorer` folder. Each patch targets both products. |
+| Other copies in the media | The CAD add-ins (`PD\ADSK\Plgin\...`, or `Addin\...` in 2020 and 2021) and the Office and Outlook add-ins (`DM\...`) have some of the API DLLs. Only `Exp` has all 10 (in 2024, the two `Exp` folders together). |
+| Update, 2022 to 2024 | A `.zip` with an update `.exe` for the client, the server, and the file server. The client `.exe` is an ODIS bundle that 7-Zip opens. It holds the patches in `x64\Client\` (ex. `VaultClient.2023.6.msp` and `VaultClient.2023.6.2.msp`), and a language pack patch for each language. The 2024.5.2 update also holds `x64\dwgviewr\dwgviewr.adix`, so an `.adix` in an archive with `.msi` or `.msp` files does not mean complete files. |
+| Update, 2020 and 2021 | The client `.exe` is a WiX Burn bundle. 7-Zip opens only the cabinet of the setup program, which holds the Burn manifest as entry `0`. The patch (ex. `Autodesk Vault 2020.3.8 Update (Client).msp`) is payload `a0` in the attached container, a cabinet at the end of the `.exe`. 7-Zip finds it with the type `-t#`. The manifest gives the SHA-1 hash of each payload. |
+| Patch targets | One client patch targets the client product of each Vault edition (ex. 4 product codes in `VaultClient.2022.6.msp`). The product code of the `.msi` selects the target. |
+| Hotfix updates | A hotfix can need the update before it. `2023.6.2` holds `2023.6` and `2023.6.2`, and `2024.5.2` holds `2024.5` and `2024.5.2`. `2020.3.8` targets `2020.3` (`25.3.22.0`), and `2021.4.1` targets `2021.4` (`26.4.7.0`), but they do not hold that update. Give both updates to `-Update`. |
+| Hotfix file versions | A hotfix changes only some DLLs. After `2023.6.2`, 3 DLLs are `28.6.15.20`, and 7 stay `28.6.15.0`. The file version gives no hotfix number, so give `-Version`. |
+| Framework | The DLLs of 2020 to 2024 are `.NETFramework,Version=v4.7` or older (the `net47` folder). |
+| Vault SDK | The media holds `...\SDK\Setup.exe` of the Vault SDK (`x64\VP\PF\ADSK\VP\SDK\` in 2020, `x64\CC\PF\ADSK\Vault\SDK\` from 2021). It has an Autodesk signature. It is a Delphi setup program that 7-Zip cannot open, so the import cannot get the XML documentation from the media. Extract only `Setup.exe` from the media, and run it to install the SDK without the Vault Client, to `%ProgramFiles%\Autodesk\Autodesk Vault <year> SDK`. Its `bin\x64` folder has 9 XML files: one for each package, but not `Autodesk.Connectivity.WebServices.WCF`. Give it to `-Documentation`. |
+| Vault Server media | `VP_Server_2024.zip` is the Vault Server media. It holds no Vault Client files. Use `VP_Client_2024.zip`. |
 
 | Item | Known (from the installed Vault Client and Vault SDK, 2025 to 2027) |
 | --- | --- |
@@ -30,10 +45,10 @@ examined yet. Replace this section with the results when you examine the first i
 | 2027 and later | `.adix` packages (ZIP files with complete files). An update needs no release media. |
 | .NET DLLs of 2025 | Not in the Vault Client files that the import reads. The import gets them with `-FrameworkFolder`. If the release media holds the Vault SDK or the CAD add-ins with all 10 DLLs, the import can read them from it in a later change. |
 
-The import does not need the folder and package names of the installer. It finds the Vault Client files by the path
-of the first package of `Packages.json` (`...\Explorer\Autodesk.Connectivity.Extensibility.Framework.dll`):
+The import does not need the folder and package names of the installer:
 
-- In a `.7z` release media, the folder before the install folder (ex. `x64\<package>`) must hold the `.msi`.
+- In a `.7z` or `.zip` release media, it finds the one folder that holds all package DLLs of `Packages.json` (ex.
+	`x64\CC\PF\ADSK\Vault\Exp`). The nearest folder above it with one `.msi` is the folder of the `.msi` (ex. `x64\CC`).
 - In an `.adix` package, the files must be under `VFS\ProgramFilesX64\Autodesk\<folder with "Vault">\Explorer\`. The
 	import reads the packages with "Client" in the name first.
 
@@ -98,12 +113,13 @@ If the update `.exe` holds `.adix` packages, the import downloads only the updat
 the API files from the package that holds them. With no update, it takes them from the `.adix` of the release media.
 Then it continues at step 5.
 
-1. **Get the RTM files of the year.** Download the release media `.7z`, find the Vault Client files in its listing,
-	and extract only the `.msi` and the API files. The import downloads the archive on each run, so the repository
-	keeps no more Autodesk files. The import follows each redirect itself and checks its host too. A connection that
-	sends no data for 2 minutes stops the download.
-2. **Get the patches.** Check the Autodesk signature of the update `.exe`, and extract each `<name>.<version>.msp`
-	from the folder of the `.msi`.
+1. **Get the RTM files of the year.** Download the release media `.7z` (or `.zip` before 2025), find the Vault
+	Client files in its listing, and extract only the `.msi` and the API files. The import downloads the archive on
+	each run, so the repository keeps no more Autodesk files. The import follows each redirect itself and checks its
+	host too. A connection that sends no data for 2 minutes stops the download.
+2. **Get the patches.** Check the Autodesk signature of the update `.exe`, and extract each `.msp`. For a WiX Burn
+	bundle (2020 and 2021), extract each `.msp` payload of the Burn manifest from the attached container, and compare
+	its SHA-1 hash with the manifest.
 3. **Check the patch targets.** `ExtractPatchXMLData` of Windows Installer gives the target product, the target
 	version, the updated version, and the sequence of each patch. The import uses only the patches for the product of
 	the `.msi`. Each patch must target the RTM version or the result of the patch before it (in the order of the
@@ -127,5 +143,29 @@ Then it continues at step 5.
 
 ## Tests
 
-No test with a Vault installer yet. Record each test here (the sources, the result, and a comparison with the files
-of a local installation), as the Inventor import did.
+Record each test here (the sources and the result), as the Inventor import did.
+
+On 2026-12-05, with installer files from Autodesk Account, on a local computer:
+
+| Sources | Result | Notes |
+| --- | --- | --- |
+| `Vault_Professional_Client_2020.zip` | `2020.0.0`, `25.0.66.0` | |
+| `Vault_Professional_Client_2020.zip` + `Autodesk_Vault_2020.3_Update_(Client).exe` + `Autodesk_VaultClient_2020.3.8_Update.exe` | `2020.3.8` (`-Version`), `25.3.22.0` and `25.3.22.80` | 2 Burn bundles, 2 patches applied, in sequence. 3 DLLs changed in the hotfix. |
+| `Vault_Professional_Client_2021.zip` | `2021.0.0`, `26.0.63.0` | |
+| `Vault_Professional_Client_2021.zip` + `Autodesk_VaultClient_2021.4_Update.exe` + `Autodesk_Vault_2021.4.1_Update_(Client).exe` | `2021.4.1` (`-Version`), `26.4.7.0` and `26.4.7.10` | 2 Burn bundles, 2 patches applied, in sequence. 3 DLLs changed in the hotfix. |
+| `Vault_Professional_Client_2022.zip` | `2022.0.0`, `27.0.80.0` | |
+| `Vault_Professional_Client_2022.zip` + `Autodesk_VaultClient_2022.6_Update.exe` | `2022.6.0`, `27.6.24.0` | 1 patch applied. All 10 DLLs changed. |
+| `Vault_Professional_Client_2023_RTM.zip` | `2023.0.0`, `28.0.83.0` | |
+| `Vault_Professional_Client_2023_RTM.zip` + `Autodesk_VaultClient_2023.6.2_Update.exe` | `2023.6.2` (`-Version`), `28.6.15.0` and `28.6.15.20` | 2 patches applied, in sequence. The warning about two versions is correct for a hotfix. |
+| `VP_Client_2024.zip` | `2024.0.0`, `29.0.68.0` | 2 images: 8 DLLs from `ClientCore.msi`, 2 from `VaultPro.msi`. |
+| `VP_Client_2024.zip` + `Autodesk_VaultClient_2024.5.2_Update.exe` | `2024.5.2` (`-Version`), `29.5.24.0` and `29.5.24.20` | 2 patches applied to each image. 4 DLLs changed in the hotfix. |
+| `Vault_Professional_Client_2021.zip` + `Autodesk_Vault_2021.4.1_Update_(Client).exe` only | Stopped: the patch targets `26.4.7.0` | Correct: the `2021.4` update is necessary first. |
+| `VP_Server_2024.zip` | Not run | Vault Server media, no Vault Client files. |
+
+Each DLL has a valid Autodesk signature. A `net48` project built against each version with 0 warnings, and no
+Autodesk DLL went to its output folder. After the change to two images, the imports of `2022.6.0` and `2023.6.2` gave
+the same bytes as before.
+
+Each import then ran again with `-Force` and `-Documentation` (the `bin\x64` folder of the Vault SDK of that year,
+installed from the media). Each version got 9 XML files, and no DLL changed. The SDK of the media is the RTM SDK, so
+the update folders have the XML documentation of the RTM.
