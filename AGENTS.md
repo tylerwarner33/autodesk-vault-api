@@ -12,6 +12,10 @@ the Release workflow.
 	not edit them, and do not change their line endings. Add no other Autodesk files, ex. release (RTM) base files or
 	`.msp` patches.
 - **One folder for each release in `Source/Content/`:** the newest update. The import removes the older folder.
+	The folder holds one folder for each framework of `Packages.json` (ex. `2025.4.0/net47/` and `2025.4.0/net8.0/`).
+- **`releases` in `Packages.json` gives the frameworks of each update**, because Autodesk changes them in an update
+	(ex. 2026.4 moved from .NET 8 to .NET 10). Only Vault 2025 has two frameworks. Do not add .NET Framework to 2026
+	or later: Autodesk does not support it for Vault Client extensions.
 - **Download Autodesk files only from an `autodesk.com` host.** Do not use a link from another site, even when it
 	names an Autodesk file.
 - **Do not publish a package** to nuget.org or another shared feed unless the owner tells you to. This includes a
@@ -23,8 +27,9 @@ the Release workflow.
 	Do not make it start an import or a release.
 - **The packages use the MIT license in `LICENSE`.** The `License` section of `README.md` holds the disclaimer for
 	the Autodesk files. Keep it.
-- **Keep `ref/<framework>/` in each package.** Do not add a `lib/` folder. Consumers must not copy the assemblies.
-- **The folder `Content` matches the `<Content>` items** in the pack project. Keep the two names the same. Keep the
+- **Keep `ref/<framework>/` in each package**, one for each framework. Do not add a `lib/` folder. Consumers must not
+	copy the assemblies.
+- **The folder `Content` matches the `Content\...` paths** in the pack project. Keep the two names the same. Keep the
 	exact file names in the items: the name of one Vault assembly is the start of the names of others.
 - **The order in `Packages.json` is the build order.** Put a package after the packages that it depends on.
 - **`README.md` is also the page of each package on NuGet.org.** Keep it only for consumers, and put build and

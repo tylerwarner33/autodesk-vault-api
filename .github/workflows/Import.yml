@@ -75,6 +75,7 @@ jobs:
           $result | Format-List
 
           "version=$($result.Version)" >> $env:GITHUB_OUTPUT
+          "frameworks=$($result.Frameworks)" >> $env:GITHUB_OUTPUT
           "release-files=$($result.ReleaseFiles)" >> $env:GITHUB_OUTPUT
           "patches=$($result.Patches)" >> $env:GITHUB_OUTPUT
           "removed=$($result.Removed)" >> $env:GITHUB_OUTPUT
@@ -90,6 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.import.outputs.version }}
+          FRAMEWORKS: ${{ steps.import.outputs.frameworks }}
           RELEASE_FILES: ${{ steps.import.outputs.release-files }}
           PATCHES: ${{ steps.import.outputs.patches }}
           REMOVED: ${{ steps.import.outputs.removed }}
@@ -124,9 +126,9 @@ jobs:
               throw "The push of $branch failed."
           }
 
-          $files = (Get-ChildItem "Source/Content/$env:VERSION" -File | ForEach-Object {
+          $files = (Get-ChildItem "Source/Content/$env:VERSION" -File -Recurse | Sort-Object FullName | ForEach-Object {
               $fileVersion = $_.VersionInfo.FileVersion
-              "| ``$($_.Name)`` | $($_.Length) | $($fileVersion ? $fileVersion : '-') |"
+              "| ``$($_.Directory.Name)`` | ``$($_.Name)`` | $($_.Length) | $($fileVersion ? $fileVersion : '-') |"
           }) -join "`n"
 
           # The script tells which input it used. An update with .adix packages holds the complete files, so the import
@@ -145,9 +147,10 @@ jobs:
           - Update: $($env:UPDATE ? $env:UPDATE : 'none (release files)')
           - Patches applied: $($env:PATCHES ? $env:PATCHES : 'none')
           - Folders removed: $($env:REMOVED ? $env:REMOVED : 'none')
+          - Frameworks: $env:FRAMEWORKS
 
-          | File | Size (bytes) | File version |
-          | --- | --- | --- |
+          | Framework | File | Size (bytes) | File version |
+          | --- | --- | --- | --- |
           $files
           "@
 

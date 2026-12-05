@@ -4,12 +4,14 @@
 		Packs one assembly of one release. It compiles nothing.
 		Scripts/Build-Packages.ps1 packs this project one time for each package. From the folder in Source/Content/ it
 		gives ContentVersion (the folder name) and Version (the folder name, with an optional prerelease suffix). From
-		Packages.json it gives LibraryName, PackageId, PackageIdPrefix, VaultFramework, PackageDependencies
-		(separated by "+"), and AssemblyDescription.
+		Packages.json it gives LibraryName, PackageId, PackageIdPrefix, VaultFrameworks (separated by "+"),
+		PackageDependencies (separated by "+"), and AssemblyDescription.
+		Each framework has its own folder: Content\<version>\<framework>\.
 	-->
 	<PropertyGroup>
-		<VaultFramework Condition="'$(VaultFramework)' == ''">net10.0</VaultFramework>
-		<TargetFramework>$(VaultFramework)</TargetFramework>
+		<VaultFrameworks Condition="'$(VaultFrameworks)' == ''">net10.0</VaultFrameworks>
+		<!-- One target framework for each folder, so the package gets a dependency group for each framework. -->
+		<TargetFrameworks>$(VaultFrameworks.Replace('+', ';'))</TargetFrameworks>
 		<EnableDefaultItems>false</EnableDefaultItems>
 		<IncludeBuildOutput>false</IncludeBuildOutput>
 		<!--
@@ -37,16 +39,10 @@
 		<PackageIcon>images/PackageIcon.png</PackageIcon>
 	</PropertyGroup>
 
-	<!--
-		The names are exact, not "$(LibraryName).*": the name of one Vault assembly is the start of the names of others
-		(ex. Autodesk.DataManagement.Client.Framework and Autodesk.DataManagement.Client.Framework.Vault).
-	-->
 	<ItemGroup>
 		<None Include="..\README.md" Pack="true" PackagePath="" />
 		<None Include="..\.nuget\PackageIcon.png" Pack="true" PackagePath="images/" />
-		<Content Include="Content\$(ContentVersion)\$(LibraryName).dll" PackagePath="ref\$(TargetFramework)\" />
-		<Content Include="Content\$(ContentVersion)\$(LibraryName).xml" PackagePath="ref\$(TargetFramework)\"
-		         Condition="Exists('Content\$(ContentVersion)\$(LibraryName).xml')" />
+		<VaultFramework Include="$(VaultFrameworks.Split('+'))" PackagePath="ref\%(Identity)\" />
 	</ItemGroup>
 
 	<!-- The other packages of the same release, with the exact version. -->
@@ -55,10 +51,22 @@
 		<PackageReference Include="@(PackageDependency->'$(PackageIdPrefix).%(Identity)')" Version="[$(Version)]" />
 	</ItemGroup>
 
-	<!-- A wrong version or name would otherwise make an empty package. -->
-	<Target Name="ValidatePackageContent" BeforeTargets="GenerateNuspec">
-		<Error Condition="!Exists('Content\$(ContentVersion)\$(LibraryName).dll')"
-		       Text="Content\$(ContentVersion)\$(LibraryName).dll does not exist. Pack with Scripts/Build-Packages.ps1." />
+	<!--
+		The DLL and the XML documentation (when it exists) of each framework go to ref\<framework>\. The names are
+		exact, not "$(LibraryName).*": the name of one Vault assembly is the start of the names of others
+		(ex. Autodesk.DataManagement.Client.Framework and Autodesk.DataManagement.Client.Framework.Vault).
+		A wrong version, framework, or name would otherwise make an empty package.
+	-->
+	<Target Name="AddVaultContent" BeforeTargets="_GetPackageFiles">
+		<ItemGroup>
+			<VaultFile Include="@(VaultFramework->'Content\$(ContentVersion)\%(Identity)\$(LibraryName).dll')" />
+			<VaultFile Include="@(VaultFramework->'Content\$(ContentVersion)\%(Identity)\$(LibraryName).xml')" />
+		</ItemGroup>
+		<Error Condition="'%(VaultFile.Extension)' == '.dll' And !Exists('%(VaultFile.FullPath)')"
+		       Text="%(VaultFile.Identity) does not exist. Pack with Scripts/Build-Packages.ps1." />
+		<ItemGroup>
+			<Content Include="@(VaultFile)" Condition="Exists('%(FullPath)')" Pack="true" />
+		</ItemGroup>
 	</Target>
 
 </Project>

@@ -25,6 +25,10 @@
 	release with -Documentation (ex. the bin\x64 folder of an installed Vault SDK). Without it, the packages have no
 	XML documentation.
 
+	Packages.json gives the target frameworks of each version. The import reads the target framework of the DLLs
+	from the installer and writes them to Source/Content/<version>/<framework>/. A version with more than one
+	framework (Vault 2025) also needs the DLLs of the other framework from -FrameworkFolder.
+
 	A source can be a file or an https URL on an autodesk.com host. Read Docs/Autodesk-Installers.md for the links.
 
 	Each .dll must have a valid Autodesk signature. The package version is <product year>.<update>.<patch>. It
@@ -51,6 +55,11 @@
 	A folder with the XML documentation files of the Vault SDK of the same release (ex.
 	"$env:ProgramFiles\Autodesk\Autodesk Vault 2026 SDK\bin\x64").
 
+.PARAMETER FrameworkFolder
+	One or more folders, each with the package DLLs of another framework of the same update (ex. the bin\x64\core
+	folder of the Vault SDK 2025, which holds the .NET 8 DLLs). Each DLL must have a valid Autodesk signature, the
+	update version of the installer files, and a framework of Packages.json for this version.
+
 .PARAMETER Version
 	Replaces the version that the script reads from the files. Use it for a hotfix (ex. 2026.2.1), because the
 	file version gives no hotfix number.
@@ -70,6 +79,9 @@
 
 .EXAMPLE
 	./Scripts/Import-VaultApi.ps1 -Media "$env:USERPROFILE\Downloads\Vault_Client_2021.zip"
+
+.EXAMPLE
+	./Scripts/Import-VaultApi.ps1 -Media '…/Vault_Professional_Client_2025_….7z' -Update '…/Vault_Professional_Client_2025.4_Update.exe' -FrameworkFolder "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64\core" -Documentation "$env:ProgramFiles\Autodesk\Autodesk Vault 2025 SDK\bin\x64"
 #>
 [CmdletBinding()]
 param(
@@ -80,6 +92,8 @@ param(
 	[string] $Base,
 
 	[string] $Documentation,
+
+	[string[]] $FrameworkFolder,
 
 	[ValidatePattern('^\d{4}\.\d+\.\d+$')]
 	[string] $Version,
@@ -243,6 +257,80 @@ function Get-SourceFile([string] $Source, [string] $DownloadFolder) {
 function Get-FileVersion([string] $Path) {
 	$versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
 	[version]::new($versionInfo.FileMajorPart, $versionInfo.FileMinorPart, $versionInfo.FileBuildPart, $versionInfo.FilePrivatePart)
+}
+
+# The target framework of a DLL, from its TargetFrameworkAttribute (ex. ".NETCoreApp,Version=v8.0").
+function Get-DllFramework([string] $Path) {
+	$fileText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($Path))
+	$frameworkNames = @([regex]::Matches($fileText, '\.NET(Framework|CoreApp),Version=v\d+(\.\d+){1,2}') | ForEach-Object Value | Sort-Object -Unique)
+	if ($frameworkNames.Count -ne 1) {
+		throw "'$(Split-Path -Leaf $Path)' must name one target framework, and names $($frameworkNames.Count): $($frameworkNames -join ', ')."
+	}
+
+	return $frameworkNames[0]
+}
+
+# The framework of Packages.json for a target framework of a DLL. A .NET Framework DLL goes to the .NET Framework
+# folder of the version when the DLL needs that framework or an older one (ex. a v4.7 DLL to net47). A .NET DLL goes
+# only to the folder of its own version (ex. a v8.0 DLL to net8.0).
+function Resolve-PackageFramework([string] $DllFramework, [string[]] $Frameworks, [string] $PackageVersion) {
+	$null = $DllFramework -match 'Version=v(?<version>[\d.]+)$'
+	$dllVersion = [version] $Matches.version
+
+	if ($DllFramework.StartsWith('.NETCoreApp')) {
+		$packageFramework = "net$($dllVersion.Major).$($dllVersion.Minor)"
+		$matchingFrameworks = @($Frameworks | Where-Object { $_ -eq $packageFramework })
+	}
+	else {
+		# net47 is 4.7, and net472 is 4.7.2.
+		$matchingFrameworks = @($Frameworks | Where-Object {
+				$_ -match '^net(?<digits>4\d+)$' -and [version] ($Matches.digits.ToCharArray() -join '.') -ge $dllVersion
+			})
+	}
+
+	if ($matchingFrameworks.Count -ne 1) {
+		throw "The DLLs are $DllFramework. Packages.json gives $($Frameworks -join ', ') for Vault $PackageVersion. Correct Packages.json, or give the DLLs of the correct framework."
+	}
+
+	return $matchingFrameworks[0]
+}
+
+# Copies the package DLLs of a folder into Staging\<framework>\, after the same checks as the DLLs of the installer.
+function Copy-FrameworkFolder([string] $SourceFolder, [string[]] $Frameworks, [string] $PackageVersion, [version] $InstallerVersion, [string] $StagingFolder) {
+	$folderFrameworks = @(foreach ($wantedFile in $wantedFiles) {
+			$sourcePath = Join-Path $SourceFolder $wantedFile.Name
+			if (-not (Test-Path -LiteralPath $sourcePath)) {
+				throw "'$SourceFolder' does not contain $($wantedFile.Name)."
+			}
+
+			Assert-AutodeskSignature $sourcePath
+			$sourceVersion = Get-FileVersion $sourcePath
+			if ($sourceVersion.Major -ne $InstallerVersion.Major -or $sourceVersion.Minor -ne $InstallerVersion.Minor) {
+				throw "'$sourcePath' is $sourceVersion. The installer files are $InstallerVersion, so it is not from the same update."
+			}
+			if ($sourceVersion -ne $InstallerVersion) {
+				Write-Warning "'$sourcePath' is $sourceVersion, and the installer files are $InstallerVersion."
+			}
+
+			Resolve-PackageFramework (Get-DllFramework $sourcePath) $Frameworks $PackageVersion
+		})
+
+	$packageFrameworks = @($folderFrameworks | Sort-Object -Unique)
+	if ($packageFrameworks.Count -ne 1) {
+		throw "The DLLs of '$SourceFolder' are for more than one framework: $($packageFrameworks -join ', ')."
+	}
+
+	$targetFolder = Join-Path $StagingFolder $packageFrameworks[0]
+	if (Test-Path -LiteralPath $targetFolder) {
+		throw "Two sources give the $($packageFrameworks[0]) DLLs. '$SourceFolder' is one of them."
+	}
+
+	$null = New-Item -ItemType Directory -Path $targetFolder
+	foreach ($wantedFile in $wantedFiles) {
+		Copy-Item -LiteralPath (Join-Path $SourceFolder $wantedFile.Name) -Destination (Join-Path $targetFolder $wantedFile.Name)
+	}
+
+	return $packageFrameworks[0]
 }
 
 # The full path of a wanted file in the release media tree.
@@ -692,6 +780,11 @@ if ($Base -and -not (Test-Path -LiteralPath $Base -PathType Container)) {
 if ($Documentation -and -not (Test-Path -LiteralPath $Documentation -PathType Container)) {
 	throw "The documentation folder '$Documentation' does not exist."
 }
+foreach ($frameworkSource in @($FrameworkFolder | Where-Object { $_ })) {
+	if (-not (Test-Path -LiteralPath $frameworkSource -PathType Container)) {
+		throw "The framework folder '$frameworkSource' does not exist."
+	}
+}
 if ($Media) {
 	$mediaExtension = [System.IO.Path]::GetExtension((Test-Url $Media) ? ([uri] $Media).AbsolutePath : $Media)
 	if ($mediaExtension -notin '.7z', '.zip') {
@@ -712,6 +805,7 @@ $WorkFolder = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($WorkFolder)
 if ($Documentation) {
 	$Documentation = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Documentation)
 }
+$FrameworkFolder = @($FrameworkFolder | Where-Object { $_ } | ForEach-Object { $PSCmdlet.GetUnresolvedProviderPathFromPSPath($_) })
 $workPath = Join-Path $WorkFolder "vault-api-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $workPath
 
@@ -757,33 +851,52 @@ try {
 		}
 	}
 
+	# The installer files go to a folder of their own first. Their framework gives the name of their final folder.
 	$stagingFolder = Join-Path $workPath 'staging'
-	$null = New-Item -ItemType Directory -Path $stagingFolder
+	$installerFolder = Join-Path $workPath 'installer'
+	$null = New-Item -ItemType Directory -Path $stagingFolder, $installerFolder
 	foreach ($wantedFile in $wantedFiles) {
 		$mediaFilePath = Get-TreePath $mediaTree $wantedFile
 		if (-not (Test-Path -LiteralPath $mediaFilePath)) {
 			throw "The release media does not contain $($wantedFile.Folder)\$($wantedFile.Name)."
 		}
-		Copy-Item -LiteralPath $mediaFilePath -Destination (Join-Path $stagingFolder $wantedFile.Name)
+		Copy-Item -LiteralPath $mediaFilePath -Destination (Join-Path $installerFolder $wantedFile.Name)
 	}
 
-	Get-ChildItem -LiteralPath $stagingFolder -Filter '*.dll' | ForEach-Object { Assert-AutodeskSignature $_.FullName }
+	Get-ChildItem -LiteralPath $installerFolder -Filter '*.dll' | ForEach-Object { Assert-AutodeskSignature $_.FullName }
 
 	# All Vault Client DLLs of a release have the same version. A DLL with an older version did not get its update.
-	$stagedVersions = @(Get-ChildItem -LiteralPath $stagingFolder -Filter '*.dll' | ForEach-Object { Get-FileVersion $_.FullName } | Sort-Object -Unique)
+	$stagedVersions = @(Get-ChildItem -LiteralPath $installerFolder -Filter '*.dll' | ForEach-Object { Get-FileVersion $_.FullName } | Sort-Object -Unique)
 	if ($stagedVersions.Count -ne 1) {
 		Write-Warning "The DLLs have more than one version: $($stagedVersions -join ', '). Examine the files before the merge."
 	}
+	$installerVersion = Get-FileVersion (Join-Path $installerFolder $anchorFile.Name)
 
-	if ($Documentation) {
-		Copy-Documentation $Documentation $stagingFolder
+	$packageVersion = $Version ? $Version : (Get-PackageVersion $installerFolder)
+	$releaseYear = $packageVersion.Split('.')[0]
+	$frameworks = & (Join-Path $PSScriptRoot 'Get-PackageFramework.ps1') -Manifest $manifest -Version $packageVersion
+
+	$installerFrameworks = @(Get-ChildItem -LiteralPath $installerFolder -Filter '*.dll' | ForEach-Object {
+			Resolve-PackageFramework (Get-DllFramework $_.FullName) $frameworks $packageVersion
+		} | Sort-Object -Unique)
+	if ($installerFrameworks.Count -ne 1) {
+		throw "The DLLs of the installer are for more than one framework: $($installerFrameworks -join ', ')."
+	}
+	Move-Item -LiteralPath $installerFolder -Destination (Join-Path $stagingFolder $installerFrameworks[0])
+
+	foreach ($frameworkSource in $FrameworkFolder) {
+		$null = Copy-FrameworkFolder $frameworkSource $frameworks $packageVersion $installerVersion $stagingFolder
 	}
 
-	$packageVersion = $Version ? $Version : (Get-PackageVersion $stagingFolder)
-	$releaseYear = $packageVersion.Split('.')[0]
+	$missingFrameworks = @($frameworks | Where-Object { -not (Test-Path -LiteralPath (Join-Path $stagingFolder $_)) })
+	if ($missingFrameworks.Count -gt 0) {
+		throw "Vault $packageVersion also needs the $($missingFrameworks -join ', ') DLLs. Give their folder with -FrameworkFolder (ex. the bin\x64\core folder of the Vault SDK of the same update)."
+	}
 
-	if ($releaseYear -notin $manifest.releases.PSObject.Properties.Name) {
-		throw "Vault $releaseYear is not in the releases of Packages.json."
+	if ($Documentation) {
+		foreach ($framework in $frameworks) {
+			Copy-Documentation $Documentation (Join-Path $stagingFolder $framework)
+		}
 	}
 
 	# One folder for each release: the newest update.
@@ -800,13 +913,19 @@ try {
 	}
 
 	# The installers hold no XML documentation. Without -Documentation, keep the XML files of the folder that the
-	# import replaces, so an update does not remove them.
+	# import replaces, so an update does not remove them. The XML files of all frameworks of a release document the
+	# same API, so a new framework takes them from another framework folder.
 	$olderFolder = $sameReleaseFolders | Sort-Object { [version] $_.Name } -Descending | Select-Object -First 1
 	if (-not $Documentation -and $olderFolder) {
-		foreach ($wantedFile in $wantedFiles | Where-Object Xml) {
-			$olderXml = Join-Path $olderFolder.FullName "$($wantedFile.Assembly).xml"
-			if (Test-Path -LiteralPath $olderXml) {
-				Copy-Item -LiteralPath $olderXml -Destination $stagingFolder
+		foreach ($framework in $frameworks) {
+			$olderFrameworkFolders = @(Join-Path $olderFolder.FullName $framework | Where-Object { Test-Path -LiteralPath $_ }) +
+				@(Get-ChildItem -LiteralPath $olderFolder.FullName -Directory | Where-Object Name -ne $framework | ForEach-Object FullName)
+			foreach ($wantedFile in $wantedFiles | Where-Object Xml) {
+				$olderXml = $olderFrameworkFolders | ForEach-Object { Join-Path $_ "$($wantedFile.Assembly).xml" } |
+					Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+				if ($olderXml) {
+					Copy-Item -LiteralPath $olderXml -Destination (Join-Path $stagingFolder $framework)
+				}
 			}
 		}
 	}
@@ -816,15 +935,16 @@ try {
 	}
 
 	$null = New-Item -ItemType Directory -Path $targetFolder -Force
-	Copy-Item -Path (Join-Path $stagingFolder '*') -Destination $targetFolder
+	Copy-Item -Path (Join-Path $stagingFolder '*') -Destination $targetFolder -Recurse
 
 	# ReleaseFiles tells which input gave the files before the patches: Media, Base, or Update (the complete files of
 	# an .adix update).
 	[pscustomobject]@{
 		Version       = $packageVersion
+		Frameworks    = $frameworks -join ', '
 		ReleaseFiles  = $releaseFilesSource
-		Files         = @(Get-ChildItem -LiteralPath $targetFolder -File).Count
-		Documentation = @(Get-ChildItem -LiteralPath $targetFolder -Filter '*.xml' -File).Count
+		Files         = @(Get-ChildItem -LiteralPath $targetFolder -File -Recurse).Count
+		Documentation = @(Get-ChildItem -LiteralPath $targetFolder -Filter '*.xml' -File -Recurse).Count
 		Patches       = $appliedPatches -join ', '
 		Removed       = @($sameReleaseFolders | Where-Object Name -ne $packageVersion | ForEach-Object Name) -join ', '
 	}
