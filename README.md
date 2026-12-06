@@ -58,8 +58,6 @@ The frameworks are the ones of the Autodesk assemblies:
 - **Vault 2026 and later** extensions and CAD add-ins use .NET only. Autodesk no longer supports .NET Framework for them.
 - **Vault 2025.5 and 2026.4** moved from .NET 8 to .NET 10. A floating version (ex. `2026.*`) selects the newest update, so a .NET 8 project must stay below that update (ex. `Version="[2026.0.0,2026.4.0)"`).
 
-A prerelease (ex. `2027.2.0-beta.1`) is not selected by a floating version, so give its full version.
-
 ## Contributing
 
 To build or publish the packages, read [Development](https://github.com/tylerwarner33/autodesk-vault-api/blob/main/Docs/Development.md) and [Publishing](https://github.com/tylerwarner33/autodesk-vault-api/blob/main/Docs/Publishing.md).
