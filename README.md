@@ -47,6 +47,8 @@ The version is `<product year>.<update>.<patch>`. All packages of a release have
 | 2026.4 and later | `net10.0` |
 | 2027 | `net10.0` |
 
+`net47` is the framework that Autodesk compiled the DLLs for. Vault needs .NET Framework 4.8 to run, and a `net48` project uses these packages.
+
 Each release has two versions: the RTM (`<year>.0.0`) and the newest Autodesk update. Each supported release (the current release and the three before it) follows the newest update.
 The 2020 to 2023 packages get no more updates.
 
