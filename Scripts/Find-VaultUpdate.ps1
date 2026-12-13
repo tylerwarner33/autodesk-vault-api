@@ -54,6 +54,8 @@ $releaseNotesRoot = 'https://help.autodesk.com/cloudhelp/{0}/ENU/Vault-ReleaseNo
 $updateIndexName = 'Vault_ReleaseNotes_CLC_updates_html.html'
 $releaseNotesName = 'Vault_ReleaseNotes_CLC_release_notes_html.html'
 $repositoryUrl = 'https://github.com/tylerwarner33/autodesk-vault-api'
+$manifest = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Packages.json') -Raw | ConvertFrom-Json
+$packageFrameworkScript = Join-Path $PSScriptRoot 'Get-PackageFramework.ps1'
 
 # Returns the page text, or $null if the page does not exist.
 function Get-ReleaseNotesPage([string] $PageUrl) {
@@ -77,9 +79,10 @@ function Get-NewestUpdate([int] $ReleaseYear) {
 	}
 
 	# Ex. updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_2024_5_2_html.html is 2024.5.2. 2024_0_1 is 2024.0.1, and
-	# 2024_5 is 2024.5.0. Each link with the year in its name must have this format, or a new update could stay hidden.
+	# 2024_5 is 2024.5.0. Each update link of the year must have this format, or a new update could stay hidden. So the
+	# first pattern accepts each path and both types of quotes, and the second one checks the format.
 	$linkPattern = "^updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_$($ReleaseYear)_(?<release>\d+(?:_\d+)?)_html\.html$"
-	$updates = foreach ($hrefMatch in [regex]::Matches($indexPage, "href=`"(?<link>updates/[^`"]*_$($ReleaseYear)_[^`"]*)`"")) {
+	$updates = foreach ($hrefMatch in [regex]::Matches($indexPage, "href\s*=\s*[`"'](?<link>[^`"']*_updates_[^`"']*_$($ReleaseYear)_[^`"']*)[`"']")) {
 		$link = $hrefMatch.Groups['link'].Value
 		$linkMatch = [regex]::Match($link, $linkPattern)
 		if (-not $linkMatch.Success) {
@@ -106,12 +109,21 @@ function New-IssueBody([pscustomobject] $Result) {
 	$packagesStep = $isNewRelease `
 		? 'Add the year and its frameworks to `releases` in `Packages.json`, and merge this change first.' `
 		: 'If the update changes the .NET version, add the update to `releases` in `Packages.json`, and merge this change first.'
-	$importSection = $isNewRelease ? 'add-a-new-release-ex-2028' : 'run-the-import-workflow'
 
-	# The file versions of a hotfix do not give its number, and the Import workflow has no input for the version.
-	$hotfixNote = ([version] $Result.NewVersion).Build -gt 0 `
-		? "`n   This is a hotfix: run the import on your computer with ``-Version $($Result.NewVersion)``. It can need the update before it." `
-		: ''
+	# The Import workflow has no input for the version of a hotfix (its file versions do not give its number), and none
+	# for the folders of a second framework.
+	$importNotes = @(
+		if (([version] $Result.NewVersion).Build -gt 0) {
+			"This is a hotfix: give ``-Version $($Result.NewVersion)``. It can need the update before it."
+		}
+		if (-not $isNewRelease -and @(& $packageFrameworkScript -Manifest $manifest -Version $Result.NewVersion).Count -gt 1) {
+			"Vault $($Result.ReleaseYear) has more than one framework: give ``-MediaFrameworkFolder``."
+		}
+	)
+	$importNote = $importNotes.Count -gt 0 ? "`n   Run the import on your computer, not with the Import workflow. $($importNotes -join ' ')" : ''
+	$importSection = $isNewRelease ? 'add-a-new-release-ex-2028' `
+		: $importNotes.Count -gt 0 ? 'run-the-import-on-your-computer' `
+		: 'run-the-import-workflow'
 
 	@"
 $summary
@@ -123,7 +135,7 @@ To add it:
 
 1. $packagesStep
 2. Find the download links in [Autodesk Vault installers]($repositoryUrl/blob/main/Docs/Autodesk-Installers.md#find-a-download-link).
-3. Import the files as [Development]($repositoryUrl/blob/main/Docs/Development.md#$importSection) tells.$hotfixNote
+3. Import the files as [Development]($repositoryUrl/blob/main/Docs/Development.md#$importSection) tells.$importNote
 4. Review and merge the pull request of the import, then publish with the Release workflow.
 
 This issue comes from the Track Updates workflow.
