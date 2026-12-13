@@ -55,17 +55,22 @@ The import does not need the folder and package names of the installer:
 - In an `.adix` package, the files must be under `VFS\ProgramFilesX64\Autodesk\<folder with "Vault">\Explorer\`. The
 	import reads the packages with "Client" in the name first.
 
-## Find a new release
+## Find a new update
 
-Each release has public release notes. The page of a release that Autodesk has not released gives 404:
+Each release has a public index of its updates in the release notes, with one page for each update and hotfix:
 
 ```
-https://help.autodesk.com/cloudhelp/<year>/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_release_notes_html.html
+https://help.autodesk.com/cloudhelp/<year>/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_updates_html.html
 ```
 
-On 2026-12-03, the pages of 2025, 2026, and 2027 gave 200, and the page of 2028 gave 404. The release notes have no
-public index of the updates (`Vault-ReleaseNotes-CLC/files/release_notes/` has the fixed issues of the release only).
-The weekly Track Updates workflow reads these pages. Read [Find new updates](Development.md#find-new-updates).
+The page name gives the version (ex. `updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_2024_5_2_html.html` is
+2024.5.2). Unlike the Inventor page names, it does not give the month. The release notes page of a release
+(`Vault_ReleaseNotes_CLC_release_notes_html.html`) gives 404 until Autodesk releases it. On 2026-12-13, both pages of
+2024 to 2027 gave 200, and both pages of 2028 gave 404.
+
+The weekly Track Updates workflow reads these pages and opens an issue for each new update. Read
+[Find new updates](Development.md#find-new-updates). The pages give no download link, so find the link as the next
+section tells.
 
 ## Find a download link
 

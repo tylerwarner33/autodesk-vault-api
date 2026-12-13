@@ -2,30 +2,30 @@
 
 <#
 .SYNOPSIS
-	Finds the Vault release that Autodesk published after the files in Source/Content/.
+	Finds the Vault updates and releases that Autodesk published after the files in Source/Content/.
 
 .DESCRIPTION
-	Reads the public Vault release notes on help.autodesk.com. Each release has a release notes page:
+	Reads the public Vault release notes on help.autodesk.com. Each release has an index of its updates, with one page
+	for each update (ex. updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_2024_5_2_html.html is 2024.5.2). The
+	script compares the newest update of each tracked release with its folder in Source/Content/.
 
-	https://help.autodesk.com/cloudhelp/<year>/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_release_notes_html.html
+	The tracked releases are the releases that Autodesk supports: the newest release in Source/Content/ and the three
+	before it. The script also looks for the next release, which has no folder yet.
 
-	The page of a release that Autodesk has not released gives 404. The script looks for the page of the release after
-	the newest release in Source/Content/.
+	The release notes give no download link. To import an update, find its link (Docs/Autodesk-Installers.md) and run
+	the import (Docs/Development.md).
 
-	The Vault release notes have no public index of the updates (the Inventor release notes have one), so the script
-	does not find updates. Read Docs/Development.md.
+	The script downloads no Autodesk installer, and changes no file. With -CreateIssue, it opens one GitHub issue for
+	each new update or release (with the GitHub CLI), and skips an issue that has the same title.
 
-	The script downloads no Autodesk installer, and changes no file. With -CreateIssue, it opens a GitHub issue for a
-	new release (with the GitHub CLI), and skips an issue that has the same title.
-
-	The release notes page of the newest release in Source/Content/ must exist. If it does not, the script stops:
-	Autodesk can have changed the page names, and a wrong "up to date" result would hide a new release.
+	If a release notes page that must exist cannot be read, or has update links that the script cannot read, the script
+	stops. Autodesk can change the page names, and a wrong "up to date" result would hide the updates.
 
 .PARAMETER ContentFolder
-	The folder with one subfolder for each release. The default is Source/Content/.
+	The folder with one subfolder for each version. The default is Source/Content/.
 
 .PARAMETER CreateIssue
-	Opens a GitHub issue for a new release. Without it, the script only returns the result.
+	Opens a GitHub issue for each new update or release. Without it, the script only returns the results.
 
 .EXAMPLE
 	./Scripts/Find-VaultUpdate.ps1
@@ -48,68 +48,152 @@ if (-not $ContentFolder) {
 	$ContentFolder = Join-Path $repositoryRoot 'Source' 'Content'
 }
 
-$releaseNotesUrl = 'https://help.autodesk.com/cloudhelp/{0}/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_release_notes_html.html'
+# Autodesk supports the current release and the three before it.
+$supportedReleaseCount = 4
+$releaseNotesRoot = 'https://help.autodesk.com/cloudhelp/{0}/ENU/Vault-ReleaseNotes-CLC/files/'
+$updateIndexName = 'Vault_ReleaseNotes_CLC_updates_html.html'
+$releaseNotesName = 'Vault_ReleaseNotes_CLC_release_notes_html.html'
 $repositoryUrl = 'https://github.com/tylerwarner33/autodesk-vault-api'
 
-# True if the page exists, false if it gives 404.
-function Test-ReleaseNotesPage([string] $PageUrl) {
+# Returns the page text, or $null if the page does not exist.
+function Get-ReleaseNotesPage([string] $PageUrl) {
 	$response = Invoke-WebRequest -Uri $PageUrl -SkipHttpErrorCheck -MaximumRetryCount 3 -RetryIntervalSec 10
 	if ($response.StatusCode -eq 404) {
-		return $false
+		return $null
 	}
 	if ($response.StatusCode -ne 200) {
 		throw "'$PageUrl' gives HTTP $($response.StatusCode)."
 	}
 
-	return $true
+	return [string] $response.Content
 }
 
-function New-ReleaseIssueBody([pscustomobject] $Result) {
-	@"
-Autodesk released Vault $($Result.ReleaseYear). Source/Content/ has no folder for it yet.
+# The newest update in the update index of a release, or $null if the index does not exist or lists no update.
+function Get-NewestUpdate([int] $ReleaseYear) {
+	$indexUrl = ($releaseNotesRoot -f $ReleaseYear) + $updateIndexName
+	$indexPage = Get-ReleaseNotesPage $indexUrl
+	if ($null -eq $indexPage) {
+		return $null
+	}
 
-- New version: $($Result.NewVersion)
+	# Ex. updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_2024_5_2_html.html is 2024.5.2. 2024_0_1 is 2024.0.1, and
+	# 2024_5 is 2024.5.0. Each link with the year in its name must have this format, or a new update could stay hidden.
+	$linkPattern = "^updates/Vault_ReleaseNotes_CLC_updates_fixed_defects_$($ReleaseYear)_(?<release>\d+(?:_\d+)?)_html\.html$"
+	$updates = foreach ($hrefMatch in [regex]::Matches($indexPage, "href=`"(?<link>updates/[^`"]*_$($ReleaseYear)_[^`"]*)`"")) {
+		$link = $hrefMatch.Groups['link'].Value
+		$linkMatch = [regex]::Match($link, $linkPattern)
+		if (-not $linkMatch.Success) {
+			throw "The update link '$link' has an unknown format. Autodesk can have changed the release notes. Read $indexUrl."
+		}
+
+		$releaseParts = @($linkMatch.Groups['release'].Value.Split('_') | ForEach-Object { [int] $_ })
+		$updatePatch = $releaseParts.Count -gt 1 ? $releaseParts[1] : 0
+		[pscustomobject]@{
+			Version         = [version]::new($ReleaseYear, $releaseParts[0], $updatePatch)
+			ReleaseNotesUrl = ($releaseNotesRoot -f $ReleaseYear) + $link
+		}
+	}
+
+	return $updates | Sort-Object Version -Descending | Select-Object -First 1
+}
+
+function New-IssueBody([pscustomobject] $Result) {
+	$isNewRelease = -not $Result.PackagedVersion
+	$summary = $isNewRelease `
+		? "Autodesk released Vault $($Result.ReleaseYear). Source/Content/ has no folder for it yet." `
+		: "Autodesk released the Vault $($Result.NewVersion) update."
+	$currentVersion = $isNewRelease ? '' : "- Current version: $($Result.PackagedVersion)`n"
+	$packagesStep = $isNewRelease `
+		? 'Add the year and its frameworks to `releases` in `Packages.json`, and merge this change first.' `
+		: 'If the update changes the .NET version, add the update to `releases` in `Packages.json`, and merge this change first.'
+	$importSection = $isNewRelease ? 'add-a-new-release-ex-2028' : 'run-the-import-workflow'
+
+	# The file versions of a hotfix do not give its number, and the Import workflow has no input for the version.
+	$hotfixNote = ([version] $Result.NewVersion).Build -gt 0 `
+		? "`n   This is a hotfix: run the import on your computer with ``-Version $($Result.NewVersion)``. It can need the update before it." `
+		: ''
+
+	@"
+$summary
+
+$currentVersion- New version: $($Result.NewVersion)
 - [Release notes]($($Result.ReleaseNotesUrl))
 
 To add it:
 
-1. Add the year and its frameworks to ``releases`` in ``Packages.json``, and merge this change first.
-2. Find the download links in [Autodesk Vault installers]($repositoryUrl/blob/main/Docs/Autodesk-Installers.md).
-3. Run the Import workflow with the inputs in [Development]($repositoryUrl/blob/main/Docs/Development.md#run-the-import-workflow).
+1. $packagesStep
+2. Find the download links in [Autodesk Vault installers]($repositoryUrl/blob/main/Docs/Autodesk-Installers.md#find-a-download-link).
+3. Import the files as [Development]($repositoryUrl/blob/main/Docs/Development.md#$importSection) tells.$hotfixNote
 4. Review and merge the pull request of the import, then publish with the Release workflow.
 
 This issue comes from the Track Updates workflow.
 "@
 }
 
-$releaseYears = @(Get-ChildItem -LiteralPath $ContentFolder -Directory -ErrorAction SilentlyContinue |
+# The newest folder of each release.
+$packagedVersions = @(Get-ChildItem -LiteralPath $ContentFolder -Directory |
 		Where-Object Name -Match '^\d{4}\.\d+\.\d+$' |
-		ForEach-Object { ([version] $_.Name).Major } |
-		Sort-Object -Unique)
-if ($releaseYears.Count -eq 0) {
-	Write-Host "'$ContentFolder' holds no release folder. Nothing to compare."
-	return
+		ForEach-Object { [version] $_.Name } |
+		Group-Object Major |
+		ForEach-Object { $_.Group | Sort-Object -Descending | Select-Object -First 1 })
+if ($packagedVersions.Count -eq 0) {
+	throw "'$ContentFolder' holds no release folder."
 }
 
-$newestReleaseYear = $releaseYears[-1]
-$newestReleaseNotesUrl = $releaseNotesUrl -f $newestReleaseYear
-if (-not (Test-ReleaseNotesPage $newestReleaseNotesUrl)) {
+$newestReleaseYear = ($packagedVersions | Measure-Object Major -Maximum).Maximum
+$trackedVersions = @($packagedVersions | Where-Object Major -gt ($newestReleaseYear - $supportedReleaseCount) | Sort-Object Major)
+
+# The release notes of a release in Source/Content/ must exist. If not, "Vault <next year> is not released" can be wrong.
+$newestReleaseNotesUrl = ($releaseNotesRoot -f $newestReleaseYear) + $releaseNotesName
+if ($null -eq (Get-ReleaseNotesPage $newestReleaseNotesUrl)) {
 	throw "The release notes of Vault $newestReleaseYear give 404, but Source/Content/ holds it. Autodesk can have changed the release notes. Read $newestReleaseNotesUrl."
 }
 
 $results = @(
+	foreach ($packagedVersion in $trackedVersions) {
+		$releaseYear = $packagedVersion.Major
+		$newestUpdate = Get-NewestUpdate $releaseYear
+
+		if ($null -eq $newestUpdate) {
+			# A release without an update can have no update index yet. After its first update, the index must exist.
+			if ($packagedVersion -gt [version]::new($releaseYear, 0, 0)) {
+				throw "The update index of Vault $releaseYear has no update, but Source/Content/ holds $packagedVersion. Autodesk can have changed the release notes. Read $(($releaseNotesRoot -f $releaseYear) + $updateIndexName)."
+			}
+			Write-Host "Vault $releaseYear has no update yet ($packagedVersion)."
+			continue
+		}
+
+		if ($newestUpdate.Version -lt $packagedVersion) {
+			throw "Source/Content/ holds $packagedVersion, which is newer than the newest update $($newestUpdate.Version) in the release notes. Autodesk can have changed the release notes."
+		}
+		if ($newestUpdate.Version -eq $packagedVersion) {
+			Write-Host "Vault $releaseYear is up to date ($packagedVersion)."
+			continue
+		}
+
+		[pscustomobject]@{
+			ReleaseYear     = $releaseYear
+			PackagedVersion = $packagedVersion.ToString()
+			NewVersion      = $newestUpdate.Version.ToString()
+			ReleaseNotesUrl = $newestUpdate.ReleaseNotesUrl
+			Title           = "Update the Vault $releaseYear packages to $($newestUpdate.Version)"
+		}
+	}
+
+	# The next release. Its first import is the RTM, also when it has an update.
 	$nextReleaseYear = $newestReleaseYear + 1
-	$nextReleaseNotesUrl = $releaseNotesUrl -f $nextReleaseYear
-	if (Test-ReleaseNotesPage $nextReleaseNotesUrl) {
+	$nextReleaseNotesUrl = ($releaseNotesRoot -f $nextReleaseYear) + $releaseNotesName
+	if ($null -eq (Get-ReleaseNotesPage $nextReleaseNotesUrl)) {
+		Write-Host "Vault $nextReleaseYear is not released yet."
+	}
+	else {
 		[pscustomobject]@{
 			ReleaseYear     = $nextReleaseYear
+			PackagedVersion = $null
 			NewVersion      = "$nextReleaseYear.0.0"
 			ReleaseNotesUrl = $nextReleaseNotesUrl
 			Title           = "Add the Vault $nextReleaseYear packages"
 		}
-	}
-	else {
-		Write-Host "Vault $nextReleaseYear is not released yet."
 	}
 )
 
@@ -125,7 +209,7 @@ if ($CreateIssue) {
 			continue
 		}
 
-		gh issue create --title $result.Title --body (New-ReleaseIssueBody $result)
+		gh issue create --title $result.Title --body (New-IssueBody $result)
 		if ($LASTEXITCODE -ne 0) {
 			throw "The issue '$($result.Title)' could not be created."
 		}
