@@ -20,7 +20,7 @@ How to build the packages and add a Vault release or update. To publish them, re
 | `Source/` | The pack project |
 | `Source/Content/` | The Autodesk files, two folders for each release (the RTM `<year>.0.0` and the newest update), with one folder for each framework |
 | `.nuget/` | The icon of the packages |
-| `.github/workflows/` | The manual Import and Release workflows, and the weekly Track Updates workflow |
+| `.github/workflows/` | The manual Import and Release workflows, the Build workflow for pull requests, and the weekly Track Updates workflow |
 | `artifacts/` | The built packages. Not in Git. |
 
 ## Build the packages
