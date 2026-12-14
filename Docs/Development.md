@@ -127,14 +127,16 @@ tells where to find the links and how the import uses them.
 ### Find new updates
 
 The **Track Updates** workflow runs each Sunday (and by hand). It reads the public
-[Vault release notes](https://help.autodesk.com/cloudhelp/2027/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_release_notes_html.html)
-and opens an issue (ex. "Add the Vault 2028 packages") when the release after the newest release in `Source/Content/`
-has release notes. It skips an issue that has the same title, also a closed one.
+[Vault release notes](https://help.autodesk.com/cloudhelp/2027/ENU/Vault-ReleaseNotes-CLC/files/Vault_ReleaseNotes_CLC_updates_html.html)
+of each supported release, and of the next release. For each update or hotfix that is newer than its folder in
+`Source/Content/`, it opens an issue (ex. "Update the Vault 2027 packages to 2027.3.0") with the release notes link.
+For the next release, it opens an issue when the release has release notes (ex. "Add the Vault 2028 packages"). It
+skips an issue that has the same title, also a closed one.
 
-The Vault release notes have no public index of the updates, so the workflow finds new releases only. To find an
-update, look at **Product Updates** in Autodesk Account (read
-[Find a download link](Autodesk-Installers.md#find-a-download-link)). If Autodesk changes the release notes pages, the
-workflow fails and does not report "no new release": update `Scripts/Find-VaultUpdate.ps1`.
+The release notes give no download link, so the workflow imports nothing. Find the link (read
+[Find a download link](Autodesk-Installers.md#find-a-download-link)), run the import, and close the issue after the
+release. If Autodesk changes the release notes pages, the workflow fails and does not report "up to date": update
+`Scripts/Find-VaultUpdate.ps1`.
 
 To check on your computer, without an issue:
 
